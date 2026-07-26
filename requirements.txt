@@ -1,0 +1,14 @@
+# Pipeline de données — Toulouse + Fraîche
+# Note : r5py nécessite un JDK 11+ installé séparément sur la machine (pas via pip).
+
+geopandas>=0.14
+pandas>=2.0
+shapely>=2.0
+requests>=2.31
+r5py>=0.1.2
+pyproj>=3.6
+fiona>=1.9
+
+# Utilitaires
+tqdm>=4.66
+python-dotenv>=1.0

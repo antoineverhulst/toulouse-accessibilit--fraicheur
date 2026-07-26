@@ -1,0 +1,126 @@
+# Schéma de données cible — le contrat pipeline ↔ application web
+
+Ce document définit précisément ce que le pipeline (dossier `pipeline/`) doit produire, et ce que
+l'application web (dossier `webapp/`) doit consommer. Le respecter permet de développer les deux
+côtés en parallèle : tant que ce schéma ne change pas, l'appli web n'a pas besoin d'être retouchée
+quand le pipeline évolue.
+
+## 1. `data/processed/carreaux.geojson`
+
+Une `FeatureCollection` de polygones, un par carreau INSEE Filosofi 200 m habité.
+
+```json
+{
+  "type": "Feature",
+  "geometry": { "type": "Polygon", "coordinates": [...] },
+  "properties": {
+    "cell_id": "CRS3035RES200mN2559000E3210000",
+    "population": 187,
+
+    "exposition": 0.67,
+    "exposition_brute": 2,
+    "icu_date": "2024-06-01T22:30:00+02:00",
+
+    "walk_min": 8.0,
+    "bike_min": 3.0,
+    "transit_min": 11.0,
+    "nearest_point_id": "vert_042",
+    "nearest_point_dist_m": 640,
+
+    "vulnerabilite": 0.41,
+    "pct_65plus": 19.0,
+    "pct_pauvre": 22.0
+  }
+}
+```
+
+| Champ | Type | Description |
+|---|---|---|
+| `cell_id` | string | Identifiant Inspire du carreau INSEE (200 m) |
+| `population` | int | Population Filosofi du carreau |
+| `exposition` | float 0–1 | Rang ICU normalisé sur [0, 1] (rang / 3) — indice ordinal dérivé, **pas une température** |
+| `exposition_brute` | int 0–3 | Rang ordinal ICU agrégé sur le carreau (voir §4 pour le mapping catégorie → rang). Indice ordinal dérivé d'intervalles catégoriels, **pas une mesure directe en °C**. Gardé pour tooltip et débogage. |
+| `icu_date` | string ISO 8601 | Horodatage du scénario ICU utilisé (permet plus tard de gérer plusieurs dates) |
+| `walk_min` / `bike_min` / `transit_min` | float (minutes) | Temps de trajet réel (r5py) vers le point frais le plus proche, par mode |
+| `nearest_point_id` | string | Référence vers `points_frais.geojson` |
+| `nearest_point_dist_m` | float | Distance à vol d'oiseau vers ce point, en mètres |
+| `vulnerabilite` | float 0–1 | Score composite (Filosofi) — pondération à documenter dans le pipeline |
+| `pct_65plus` / `pct_pauvre` | float (%) | Variables Filosofi brutes, gardées pour affichage direct |
+
+## 2. `data/processed/points_frais.geojson`
+
+Une `FeatureCollection` de points, fusionnant les 3 sources V1.
+
+```json
+{
+  "type": "Feature",
+  "geometry": { "type": "Point", "coordinates": [1.4478, 43.5978] },
+  "properties": {
+    "id": "vert_042",
+    "name": "Jardin des Plantes",
+    "type": "vert",
+    "pmr_accessible": true
+  }
+}
+```
+
+`type` ∈ `{"fontaine", "vert", "climatise"}`. `pmr_accessible` vient du croisement avec
+`access-erp-vt` (peut être `null` si l'établissement n'y figure pas, par ex. les fontaines).
+
+## 3. Correspondance avec la maquette d'interface (`webapp-mockup/`)
+
+La maquette validée avec l'utilisateur utilise des noms de variables JS légèrement différents
+(camelCase, générés en mémoire). Lors du portage vers les vraies données, deux options :
+
+- **Renommer côté pipeline** pour matcher un-à-un les noms JS (`walk_min` → `walkMin`, etc.) — le
+  plus rapide.
+- **Adapter le JS** pour lire les noms du schéma ci-dessus — plus propre à long terme.
+
+Décision laissée à l'appréciation de Claude Code au moment du portage (tâche B1), en cohérence avec
+le reste du code.
+
+## 4. Source ICU — nature catégorielle du champ `icu` (carte-icu)
+
+### Source réelle
+
+Dataset `carte-icu` sur **data.toulouse-metropole.fr** (dataset fédéré depuis `toulouse-metropole`).
+Description officielle : *"ICU juin 2024 22h30-23h30 TT9 — Résolution 150 m"*.
+931 enregistrements, un polygone de 150 m par carreau.
+
+Le champ `icu` (type `text`, annotation `unit: "°C"`) contient des **intervalles ordinaux
+d'anomalie de chaleur** (ΔT par rapport à une référence rurale/périphérique), pas des
+températures absolues continues.
+
+### Catégories exhaustives (vérifié via l'API facets, 2026-07-26)
+
+| Catégorie source | Interprétation | Effectif | Rang ordinal | Borne inf. ΔT (°C) |
+|---|---|---:|---:|---:|
+| `"0"` | Anomalie nulle — pas d'ICU | 8 | 0 | 0 |
+| `"<2"` | ICU faible — ΔT < 2 °C | 363 | 1 | 0 |
+| `"[2;3["` | ICU modéré — 2 ≤ ΔT < 3 °C | 383 | 2 | 2 |
+| `">=3"` | ICU fort — ΔT ≥ 3 °C | 177 | 3 | 3 |
+| **Total** | | **931** | | |
+
+### Mapping retenu pour `exposition_brute` (tâche A4)
+
+`exposition_brute` = **rang ordinal (0 / 1 / 2 / 3)**, calculé par interpolation surfacique
+pondérée lors du rééchantillonnage 150 m → 200 m (moyenne pondérée par aire d'intersection,
+arrondie à l'entier le plus proche ou conservée en float selon le choix de l'étape A4).
+
+`exposition` = `exposition_brute / 3`, normalisé sur [0, 1].
+
+**Avertissements à conserver dans les tooltips de l'application :**
+- L'indice ICU est **ordinal** : l'écart entre rang 1 et rang 2 ne vaut pas nécessairement
+  l'écart entre rang 2 et rang 3 en °C réels.
+- La borne supérieure de `">=3"` est inconnue — la catégorie est ouverte vers le haut.
+- La catégorie `"0"` (8 carreaux) est distincte de `"<2"` dans le dataset source ;
+  les deux sont mappées à une anomalie ΔT ≤ 2 °C mais le rang 0 signale l'absence totale d'ICU.
+- Ce n'est **pas** une température absolue ni une mesure terrain directe.
+
+## 5. Points de vigilance
+
+- Un carreau peut ne pas avoir de point frais à moins de X km (zone rurale en périphérie de la
+  métropole) : prévoir un cas `nearest_point_id: null` et des temps de trajet `null` plutôt qu'une
+  valeur arbitraire.
+- `icu_date` doit être un vrai paramètre, pas une constante codée en dur, même s'il n'y a qu'une
+  seule valeur possible aujourd'hui (cf. limites documentées dans `etape2_specs_techniques.md`).

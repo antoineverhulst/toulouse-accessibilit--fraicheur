@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Toulouse — Pièges à chaleur (maquette)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #171B24;
+    --panel: #202531;
+    --panel-2: #262c3a;
+    --line: #333c4d;
+    --text: #F1EEE7;
+    --text-dim: #9AA3B5;
+    --brick: #C86B4F;
+    --brick-soft: #C86B4F33;
+    --cool: #3E93B8;
+    --hot: #E4572E;
+    --warm: #F0A860;
+    --good: #4FA87E;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:'IBM Plex Sans',sans-serif;}
+  #app{display:grid;grid-template-rows:auto auto auto minmax(340px,1fr) auto;min-height:100vh;}
+
+  header.top{
+    grid-row:1;
+    display:flex;align-items:center;gap:14px;
+    padding:14px 20px;
+    border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg, #1c2028 0%, #20242f 60%, #262320 100%);
+    position:relative;
+    overflow:hidden;
+  }
+  header.top svg.skyline{position:absolute;right:0;bottom:0;opacity:0.14;height:64px;}
+  header.top h1{font-family:'Fraunces',serif;font-weight:600;font-size:19px;margin:0;letter-spacing:0.2px;}
+  header.top .tag{
+    font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:0.06em;text-transform:uppercase;
+    color:var(--warm);background:#2b241d;border:1px solid #4a3a26;border-radius:20px;padding:3px 10px;
+  }
+  header.top .sub{font-size:12px;color:var(--text-dim);margin-top:2px;}
+
+  #stat-bar{
+    grid-row:2;background:var(--panel);border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:16px 20px;
+  }
+  #stat-bar .stat-eyebrow{
+    font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-dim);margin-bottom:2px;
+  }
+  #stat-bar .stat-value{font-family:'Fraunces',serif;font-weight:700;font-size:42px;line-height:1;}
+  #stat-bar .stat-label{font-size:13px;color:var(--text-dim);line-height:1.4;max-width:360px;flex:1 1 260px;}
+  #stat-bar .stat-controls{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim);margin-left:auto;}
+  #stat-bar input[type=number]{width:48px;background:#171B24;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:4px 6px;font-family:'IBM Plex Mono';text-align:center;}
+  #stat-bar .stat-mode-echo{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--text);}
+
+  #params-bar{
+    grid-row:3;background:var(--panel);border-bottom:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px;
+  }
+  #params-bar .panel{flex:1 1 175px;max-width:250px;margin-bottom:0;padding:8px 10px 9px;}
+  #params-bar .panel h2{font-size:9.5px;margin-bottom:6px;}
+  #params-bar .radio-row{gap:2px;}
+  #params-bar .radio-opt{font-size:12px;gap:6px;padding:3px 5px;}
+  #params-bar .seg{margin-top:5px;}
+  #params-bar .seg button{padding:5px 3px;font-size:11px;}
+  #params-bar .slider-row{margin-top:6px;}
+  #params-bar .slider-row label{font-size:11px;margin-bottom:2px;}
+  #params-bar .footnote{font-size:9.5px;margin-top:2px;}
+  #params-bar .layer-toggle{font-size:12px;padding:3px 2px;gap:6px;}
+  #params-bar .layer-toggle .swatch{width:9px;height:9px;}
+
+  #map-row{
+    grid-row:4;display:grid;grid-template-columns:1fr 340px;min-height:340px;
+  }
+  #map{width:100%;height:100%;min-height:340px;}
+  #detail-panel{
+    margin:0;border-radius:0;border:none;border-left:1px solid var(--line);
+    background:var(--panel-2);height:100%;overflow-y:auto;padding:16px;
+  }
+
+  .footnote-row{grid-row:5;padding:10px 16px 16px;background:var(--panel);}
+
+  .panel{
+    background:var(--panel-2);border:1px solid var(--line);border-radius:10px;
+    padding:14px 14px 16px;margin-bottom:14px;
+  }
+  .panel h2{
+    font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-dim);margin:0 0 10px;
+  }
+  .radio-row{display:flex;flex-direction:column;gap:6px;}
+  .radio-opt{
+    display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;
+    padding:6px 8px;border-radius:6px;transition:background .15s;
+  }
+  .radio-opt:hover{background:#2c3242;}
+  .radio-opt input{accent-color:var(--brick);}
+  .seg{display:flex;background:#171B24;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:8px;}
+  .seg button{
+    flex:1;padding:7px 4px;background:transparent;border:none;color:var(--text-dim);
+    font-family:'IBM Plex Sans';font-size:12.5px;cursor:pointer;border-right:1px solid var(--line);
+  }
+  .seg button:last-child{border-right:none;}
+  .seg button.active{background:var(--brick-soft);color:var(--brick);font-weight:600;}
+  .seg button:disabled{opacity:0.35;cursor:not-allowed;}
+  .slider-row{margin-top:10px;}
+  .slider-row label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-dim);margin-bottom:4px;}
+  .slider-row output{font-family:'IBM Plex Mono';color:var(--text);}
+  input[type=range]{width:100%;accent-color:var(--brick);}
+  .layer-toggle{
+    display:flex;align-items:center;gap:8px;font-size:13px;padding:5px 2px;cursor:pointer;
+  }
+  .swatch{width:11px;height:11px;border-radius:50%;flex:0 0 auto;}
+  #detail-empty{font-size:13px;color:var(--text-dim);line-height:1.5;}
+  .detail-row{display:flex;justify-content:space-between;align-items:baseline;margin:8px 0 3px;font-size:13px;}
+  .detail-row .lbl{color:var(--text-dim);}
+  .detail-row .val{font-family:'IBM Plex Mono';font-weight:500;}
+  .bar-track{height:6px;background:#171B24;border-radius:4px;overflow:hidden;margin-bottom:10px;}
+  .bar-fill{height:100%;border-radius:4px;}
+  .detail-title{font-family:'Fraunces',serif;font-size:16px;font-weight:600;margin:0 0 2px;}
+  .detail-sub{font-size:11.5px;color:var(--text-dim);font-family:'IBM Plex Mono';margin-bottom:10px;}
+  .footnote{font-size:11px;color:var(--text-dim);line-height:1.5;margin-top:4px;}
+  .leaflet-popup-content-wrapper{background:#20242f;color:var(--text);border-radius:8px;}
+  .leaflet-popup-tip{background:#20242f;}
+  a.leaflet-popup-close-button{color:var(--text-dim) !important;}
+  .hl-marker{position:relative;width:22px;height:22px;}
+  .hl-marker .ring{position:absolute;top:0;left:0;width:22px;height:22px;border-radius:50%;border:2px solid currentColor;animation:hl-pulse 1.6s ease-out infinite;}
+  .hl-marker .core{position:absolute;top:5px;left:5px;width:12px;height:12px;border-radius:50%;border:2px solid #171B24;}
+  @keyframes hl-pulse{0%{transform:scale(0.35);opacity:1;}100%{transform:scale(1.7);opacity:0;}}
+  .nearest-box{display:flex;align-items:center;gap:9px;background:#171B24;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px;}
+  .nearest-box .swatch{width:13px;height:13px;}
+  .nearest-name{font-size:13px;font-weight:500;}
+  .nearest-meta{font-size:11.5px;color:var(--text-dim);font-family:'IBM Plex Mono',monospace;margin-top:1px;}
+  .nearest-btn{background:var(--brick-soft);color:var(--brick);border:1px solid #4a3a26;border-radius:6px;padding:5px 9px;font-size:11.5px;cursor:pointer;font-family:'IBM Plex Sans';white-space:nowrap;}
+  .nearest-btn:hover{background:#3a2f22;}
+
+  @media (max-width: 860px){
+    #app{grid-template-rows:auto auto auto 60vh auto;}
+    #map-row{grid-template-columns:1fr;grid-template-rows:50vh auto;}
+    #detail-panel{border-left:none;border-top:1px solid var(--line);max-height:280px;}
+    #stat-bar .stat-controls{margin-left:0;}
+    #params-bar .panel{flex:1 1 100%;max-width:none;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header class="top">
+    <svg class="skyline" viewBox="0 0 300 64" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0" y="40" width="18" height="24" fill="#C86B4F"/>
+      <rect x="20" y="28" width="14" height="36" fill="#C86B4F"/>
+      <circle cx="70" cy="30" r="14" fill="none" stroke="#C86B4F" stroke-width="2.5"/>
+      <rect x="60" y="30" width="20" height="34" fill="#C86B4F"/>
+      <rect x="95" y="20" width="10" height="44" fill="#C86B4F"/>
+      <rect x="110" y="34" width="24" height="30" fill="#C86B4F"/>
+      <rect x="150" y="12" width="6" height="52" fill="#C86B4F"/>
+      <rect x="160" y="38" width="30" height="26" fill="#C86B4F"/>
+      <rect x="210" y="30" width="16" height="34" fill="#C86B4F"/>
+      <rect x="230" y="22" width="12" height="42" fill="#C86B4F"/>
+      <rect x="250" y="36" width="40" height="28" fill="#C86B4F"/>
+    </svg>
+    <div>
+      <h1>Toulouse + Fraîche — Cartographie des pièges à chaleur</h1>
+      <div class="sub">Maquette d'interface · étape 2 · données fictives pour valider l'UX</div>
+    </div>
+    <span class="tag" style="margin-left:auto;">Prototype — pas les vraies données</span>
+  </header>
+
+  <div id="stat-bar">
+    <div>
+      <div class="stat-eyebrow">Population isolée d'un repère de fraîcheur</div>
+      <div class="stat-value" id="stat-pct">—</div>
+    </div>
+    <div class="stat-label">de la population estimée est à plus de <span id="stat-thresh-echo">10</span> min d'un repère de fraîcheur.</div>
+    <div class="stat-controls">
+      <span>Seuil :</span>
+      <input type="number" id="stat-threshold" min="1" max="60" value="10"> min
+      <span class="stat-mode-echo" id="stat-mode-echo">🚶 Marche</span>
+    </div>
+  </div>
+
+  <div id="params-bar">
+
+    <div class="panel">
+      <h2>Ce que montre la carte</h2>
+      <div class="radio-row" id="view-mode-radios">
+        <label class="radio-opt"><input type="radio" name="viewmode" value="combine" checked> Indice combiné "piège à chaleur"</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="exposition"> Exposition à la chaleur (ICU)</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="acces"> Déficit d'accès à un point frais</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="vulnerabilite"> Vulnérabilité de la population</label>
+      </div>
+    </div>
+
+    <div class="panel" id="mode-panel">
+      <h2>Mode de déplacement (pour le déficit d'accès)</h2>
+      <div class="seg" id="mode-seg">
+        <button data-mode="marche" class="active">Marche</button>
+        <button data-mode="velo">Vélo</button>
+        <button data-mode="tc">Transport commun</button>
+      </div>
+    </div>
+
+    <div class="panel" id="weights-panel">
+      <h2>Pondération de l'indice combiné</h2>
+      <div class="slider-row">
+        <label>Exposition <output id="out-w-exp">0.40</output></label>
+        <input type="range" id="w-exp" min="0" max="1" step="0.05" value="0.40">
+      </div>
+      <div class="slider-row">
+        <label>Déficit d'accès <output id="out-w-acc">0.35</output></label>
+        <input type="range" id="w-acc" min="0" max="1" step="0.05" value="0.35">
+      </div>
+      <div class="slider-row">
+        <label>Vulnérabilité <output id="out-w-vul">0.25</output></label>
+        <input type="range" id="w-vul" min="0" max="1" step="0.05" value="0.25">
+      </div>
+      <div class="footnote">Les 3 poids sont renormalisés pour sommer à 1.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Repères de fraîcheur</h2>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="fontaine" checked> <span class="swatch" style="background:#3E93B8;"></span> Fontaines à boire</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="vert" checked> <span class="swatch" style="background:#4FA87E;"></span> Espaces verts</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="climatise" checked> <span class="swatch" style="background:#C86B4F;"></span> Lieux climatisés (ERP)</label>
+      <label class="layer-toggle" style="margin-top:6px;"><input type="checkbox" id="toggle-priorite"> <span class="swatch" style="background:transparent;border:1.5px dashed #9AA3B5;border-radius:3px;width:11px;height:11px;"></span> Quartiers prioritaires (fictif)</label>
+    </div>
+
+  </div>
+
+  <div id="map-row">
+    <div id="map"></div>
+
+    <div class="panel" id="detail-panel">
+      <h2>Carreau sélectionné</h2>
+      <div id="detail-empty">Cliquez sur un carreau de la carte pour voir le détail des indicateurs qui le composent.</div>
+      <div id="detail-content" style="display:none;">
+        <div class="detail-title" id="d-title">—</div>
+        <div class="detail-sub" id="d-sub">—</div>
+
+        <div class="nearest-box">
+          <span class="swatch" id="d-nearest-swatch" style="border-radius:50%;"></span>
+          <div style="flex:1;">
+            <div class="nearest-name" id="d-nearest-name">—</div>
+            <div class="nearest-meta" id="d-nearest-meta">—</div>
+          </div>
+          <button class="nearest-btn" id="d-nearest-btn">Centrer</button>
+        </div>
+
+        <div class="detail-row"><span class="lbl">Exposition ICU</span><span class="val" id="d-exp-val">—</span></div>
+        <div class="bar-track"><div class="bar-fill" id="d-exp-bar" style="background:var(--hot);width:0%;"></div></div>
+
+        <div class="detail-row"><span class="lbl">Trajet à pied</span><span class="val" id="d-walk">—</span></div>
+        <div class="detail-row"><span class="lbl">Trajet à vélo</span><span class="val" id="d-bike">—</span></div>
+        <div class="detail-row"><span class="lbl">Trajet en TC</span><span class="val" id="d-transit">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl">Population estimée</span><span class="val" id="d-pop">—</span></div>
+        <div class="detail-row"><span class="lbl">Isolé du repère (mode actuel)</span><span class="val" id="d-isole">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl">Population 65 ans et +</span><span class="val" id="d-vul-old">—</span></div>
+        <div class="detail-row"><span class="lbl">Ménages pauvres (est.)</span><span class="val" id="d-vul-pauv">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl" style="font-weight:600;color:var(--text);">Indice combiné</span><span class="val" id="d-combine" style="font-size:15px;">—</span></div>
+        <div class="bar-track"><div class="bar-fill" id="d-combine-bar" style="background:var(--brick);width:0%;"></div></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footnote-row">
+    <div class="footnote">
+      Toutes les valeurs de cette maquette sont générées aléatoirement (avec un léger biais centre-ville / abords de Garonne) pour tester l'interface. Elles seront remplacées par le pipeline réel (grille INSEE 200 m, carte ICU, r5py, Filosofi) à l'étape 3.
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+// ---------- Config & synthetic data generation ----------
+const CENTER = [43.6045, 1.4442]; // Capitole
+const RIVER_SLOPE = 0.55; // approximate diagonal of the Garonne through the bbox
+
+// simple seeded PRNG for reproducibility
+let seed = 42;
+function rand() {
+  seed = (seed * 9301 + 49297) % 233280;
+  return seed / 233280;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Cool points (fictional but plausibly placed)
+const coolPoints = [
+  {name:"Jardin des Plantes", type:"vert", lat:43.5978, lon:1.4478},
+  {name:"Prairie des Filtres", type:"vert", lat:43.5936, lon:1.4368},
+  {name:"Compans-Caffarelli", type:"vert", lat:43.6104, lon:1.4372},
+  {name:"Parc de l'Île du Ramier", type:"vert", lat:43.5838, lon:1.4372},
+  {name:"Square Charles-de-Gaulle", type:"vert", lat:43.6072, lon:1.4442},
+  {name:"Fontaine Place du Capitole", type:"fontaine", lat:43.6045, lon:1.4442},
+  {name:"Fontaine Saint-Cyprien", type:"fontaine", lat:43.6006, lon:1.4356},
+  {name:"Fontaine Jean-Jaurès", type:"fontaine", lat:43.6082, lon:1.4534},
+  {name:"Fontaine Empalot", type:"fontaine", lat:43.5814, lon:1.4436},
+  {name:"Médiathèque José Cabanis", type:"climatise", lat:43.6142, lon:1.4468},
+  {name:"Musée Saint-Raymond", type:"climatise", lat:43.6039, lon:1.4423},
+  {name:"Mairie de quartier Arnaud-Bernard", type:"climatise", lat:43.6112, lon:1.4392},
+  {name:"Piscine Alfred-Nakache", type:"climatise", lat:43.5822, lon:1.4368},
+];
+
+// Fictional "quartier prioritaire" rectangles (illustrative only)
+const priorityZones = [
+  {lat1:43.585, lon1:1.398, lat2:43.605, lon2:1.418, name:"Ouest (fictif)"},
+  {lat1:43.572, lon1:1.432, lat2:43.585, lon2:1.452, name:"Sud (fictif)"},
+];
+
+function inPriorityZone(lat, lon){
+  return priorityZones.some(z => lat>=z.lat1 && lat<=z.lat2 && lon>=z.lon1 && lon<=z.lon2);
+}
+
+// Build grid
+const latMin=43.575, latMax=43.635, lonMin=1.398, lonMax=1.472;
+const latStep=0.0032, lonStep=0.0042;
+const cells = [];
+for (let lat=latMin; lat<latMax; lat+=latStep){
+  for (let lon=lonMin; lon<lonMax; lon+=lonStep){
+    const clat = lat+latStep/2, clon = lon+lonStep/2;
+    const distCenter = haversineKm(clat, clon, CENTER[0], CENTER[1]);
+
+    // river cooling band (very rough diagonal band)
+    const riverLon = 1.437 + (clat-43.6)*RIVER_SLOPE;
+    const distRiver = Math.abs(clon-riverLon)*85; // approx km per degree lon at this latitude
+
+    let exposition = Math.max(0, 1 - distCenter/4.2) * (0.75+rand()*0.5);
+    exposition -= Math.max(0, 0.30 - distRiver*0.10); // cooler near the river
+    exposition = Math.min(1, Math.max(0.05, exposition));
+
+    // nearest cool point distance
+    let nearest = Infinity, nearestPt=null;
+    coolPoints.forEach(p=>{
+      const d = haversineKm(clat,clon,p.lat,p.lon);
+      if (d<nearest){nearest=d; nearestPt=p;}
+    });
+
+    const walkMin = Math.round(nearest*13.3 + rand()*3);
+    const bikeMin = Math.round(nearest*4.2 + rand()*2 + 1);
+    const transitMin = Math.round(Math.max(3, walkMin*0.45 + rand()*8 + (distCenter>3?4:0)));
+
+    const priority = inPriorityZone(clat,clon);
+    const vulnerabilite = Math.min(1, (priority?0.35:0.10) + rand()*0.35);
+    const pctOld = Math.round(8 + vulnerabilite*30 + rand()*6);
+    const pctPauv = Math.round(6 + vulnerabilite*28 + rand()*6);
+    // rough synthetic population: denser away from the biggest parks, lighter right at their doorstep
+    const nearGreenBonus = (nearestPt && nearestPt.type==="vert" && nearest<0.12) ? -60 : 0;
+    const population = Math.max(5, Math.round(90 + rand()*260 + nearGreenBonus));
+
+    cells.push({
+      lat, lon, clat, clon,
+      exposition,
+      walkMin, bikeMin, transitMin,
+      vulnerabilite, pctOld, pctPauv,
+      priority, population,
+      nearestPt: nearestPt,
+      nearestDist: nearest,
+      nearestName: nearestPt ? nearestPt.name : "—"
+    });
+  }
+}
+
+function accessMinutesFor(cell, mode){
+  if (mode==="marche") return cell.walkMin;
+  if (mode==="velo") return cell.bikeMin;
+  return cell.transitMin;
+}
+function accessDeficitNorm(cell, mode){
+  const m = accessMinutesFor(cell, mode);
+  return Math.max(0, Math.min(1, m/30)); // 0-30min mapped to 0-1
+}
+
+// ---------- Color scale ----------
+function lerp(a,b,t){return a+(b-a)*t;}
+function hexToRgb(h){h=h.replace('#','');return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+function rgbToCss(r,g,b,a){return `rgba(${r},${g},${b},${a})`;}
+const COOL=hexToRgb('3E93B8'), WARM=hexToRgb('F0A860'), HOT=hexToRgb('E4572E');
+function colorFor(value, alpha){ // value 0..1
+  let c;
+  if (value<0.5){
+    const t=value/0.5;
+    c=[lerp(COOL[0],WARM[0],t),lerp(COOL[1],WARM[1],t),lerp(COOL[2],WARM[2],t)];
+  } else {
+    const t=(value-0.5)/0.5;
+    c=[lerp(WARM[0],HOT[0],t),lerp(WARM[1],HOT[1],t),lerp(WARM[2],HOT[2],t)];
+  }
+  return rgbToCss(Math.round(c[0]),Math.round(c[1]),Math.round(c[2]), alpha!==undefined?alpha:0.55+value*0.25);
+}
+
+// ---------- State ----------
+let state = {
+  viewMode: "combine",
+  mode: "marche",
+  weights: {exp:0.40, acc:0.35, vul:0.25},
+  threshold: 10,
+};
+
+function normWeights(){
+  const s = state.weights.exp+state.weights.acc+state.weights.vul;
+  return s>0 ? {exp:state.weights.exp/s, acc:state.weights.acc/s, vul:state.weights.vul/s} : {exp:0.33,acc:0.33,vul:0.34};
+}
+
+function valueFor(cell){
+  if (state.viewMode==="exposition") return cell.exposition;
+  if (state.viewMode==="acces") return accessDeficitNorm(cell, state.mode);
+  if (state.viewMode==="vulnerabilite") return cell.vulnerabilite;
+  const w = normWeights();
+  return w.exp*cell.exposition + w.acc*accessDeficitNorm(cell, state.mode) + w.vul*cell.vulnerabilite;
+}
+
+// ---------- Map ----------
+const map = L.map('map', {zoomControl:true, attributionControl:true}).setView(CENTER, 12.6);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_matter/{z}/{x}/{y}{r}.png', {
+  attribution:'&copy; OpenStreetMap contributors &copy; CARTO',
+  subdomains:'abcd', maxZoom:19
+}).addTo(map);
+
+const cellLayers = [];
+cells.forEach(cell=>{
+  const rect = L.rectangle([[cell.lat,cell.lon],[cell.lat+latStep,cell.lon+lonStep]], {
+    stroke:false, fillOpacity:0.6
+  }).addTo(map);
+  rect.on('click', ()=>selectCell(cell, rect));
+  rect.on('mouseover', ()=>rect.setStyle({stroke:true, color:'#F1EEE7', weight:1}));
+  rect.on('mouseout', ()=>rect.setStyle({stroke:false}));
+  cell._rect = rect;
+  cellLayers.push(cell);
+});
+
+function repaint(){
+  cellLayers.forEach(cell=>{
+    const v = valueFor(cell);
+    cell._rect.setStyle({fillColor: colorFor(v), fillOpacity:0.62});
+  });
+  const legendCaptionEl = document.getElementById('legend-caption');
+  if (legendCaptionEl){
+    legendCaptionEl.textContent = {
+      combine:"Intensité de l'indice combiné par carreau (grille simplifiée pour la maquette).",
+      exposition:"Sévérité de l'exposition à la chaleur (carte ICU rééchantillonnée).",
+      acces:"Déficit d'accès à un point frais, mode : " + ({marche:"marche",velo:"vélo",tc:"transport en commun"}[state.mode]) + ".",
+      vulnerabilite:"Vulnérabilité de la population résidente (âge, précarité)."
+    }[state.viewMode];
+  }
+}
+
+function updateStatPanel(){
+  let totalPop = 0, isolatedPop = 0;
+  cells.forEach(c=>{
+    totalPop += c.population;
+    if (accessMinutesFor(c, state.mode) > state.threshold) isolatedPop += c.population;
+  });
+  const pct = totalPop>0 ? (isolatedPop/totalPop*100) : 0;
+  document.getElementById('stat-pct').textContent = pct.toFixed(0)+' %';
+  document.getElementById('stat-pct').style.color = colorFor(Math.min(1, pct/100), 1);
+  document.getElementById('stat-thresh-echo').textContent = state.threshold;
+  document.getElementById('stat-mode-echo').textContent = {marche:'🚶 Marche', velo:'🚲 Vélo', tc:'🚌 Transport commun'}[state.mode];
+}
+
+// priority zone rectangles (toggle)
+let priorityLayer = L.layerGroup();
+priorityZones.forEach(z=>{
+  L.rectangle([[z.lat1,z.lon1],[z.lat2,z.lon2]], {
+    color:'#9AA3B5', weight:1.5, dashArray:'5,5', fill:false
+  }).addTo(priorityLayer);
+});
+
+// cool points markers
+const typeColor = {fontaine:'#3E93B8', vert:'#4FA87E', climatise:'#C86B4F'};
+const typeLabel = {fontaine:'Fontaine à boire', vert:'Espace vert', climatise:'Lieu climatisé (ERP)'};
+const ptIcons = {
+  fontaine: L.divIcon({className:'', html:'<div style="width:12px;height:12px;border-radius:50%;background:#3E93B8;border:2px solid #171B24;"></div>', iconSize:[12,12]}),
+  vert: L.divIcon({className:'', html:'<div style="width:12px;height:12px;border-radius:50%;background:#4FA87E;border:2px solid #171B24;"></div>', iconSize:[12,12]}),
+  climatise: L.divIcon({className:'', html:'<div style="width:12px;height:12px;border-radius:50%;background:#C86B4F;border:2px solid #171B24;"></div>', iconSize:[12,12]}),
+};
+const ptLayers = {fontaine:L.layerGroup(), vert:L.layerGroup(), climatise:L.layerGroup()};
+coolPoints.forEach(p=>{
+  L.marker([p.lat,p.lon], {icon: ptIcons[p.type]})
+    .bindPopup(`<b>${p.name}</b><br><span style="color:#9AA3B5;font-size:12px;">${({fontaine:"Fontaine à boire",vert:"Espace vert",climatise:"Lieu climatisé (ERP)"})[p.type]} — donnée fictive</span>`)
+    .addTo(ptLayers[p.type]);
+});
+Object.values(ptLayers).forEach(l=>l.addTo(map));
+
+// ---------- Detail panel ----------
+let selectedRect = null;
+let selectedCell = null;
+const highlightLayer = L.layerGroup().addTo(map);
+
+function refreshHighlight(cell){
+  highlightLayer.clearLayers();
+  const p = cell.nearestPt;
+  if (!p) return;
+  // dashed link between the cell centroid and its nearest cool point
+  L.polyline([[cell.clat, cell.clon], [p.lat, p.lon]], {
+    color:'#F1EEE7', weight:2, dashArray:'2,7', opacity:0.85
+  }).addTo(highlightLayer);
+  // pulsing ring around the nearest point itself
+  const icon = L.divIcon({
+    className:'',
+    html:`<div class="hl-marker" style="color:${typeColor[p.type]};"><div class="ring"></div><div class="core" style="background:${typeColor[p.type]};"></div></div>`,
+    iconSize:[22,22], iconAnchor:[11,11]
+  });
+  L.marker([p.lat, p.lon], {icon, zIndexOffset:1000, interactive:false}).addTo(highlightLayer);
+}
+
+function selectCell(cell, rect){
+  if (selectedRect) selectedRect.setStyle({stroke:false});
+  rect.setStyle({stroke:true, color:'#F1EEE7', weight:2});
+  selectedRect = rect;
+  selectedCell = cell;
+
+  refreshHighlight(cell);
+
+  document.getElementById('detail-empty').style.display='none';
+  document.getElementById('detail-content').style.display='block';
+
+  document.getElementById('d-title').textContent = `Carreau ${cell.clat.toFixed(4)}, ${cell.clon.toFixed(4)}`;
+  document.getElementById('d-sub').textContent = cell.priority ? "Situé en zone prioritaire (fictif)" : "Hors zone prioritaire";
+
+  const p = cell.nearestPt;
+  if (p){
+    document.getElementById('d-nearest-swatch').style.background = typeColor[p.type];
+    document.getElementById('d-nearest-name').textContent = p.name;
+    const distM = Math.round(cell.nearestDist*1000);
+    const t = accessMinutesFor(cell, state.mode);
+    const modeLbl = {marche:'marche', velo:'vélo', tc:'TC'}[state.mode];
+    document.getElementById('d-nearest-meta').textContent = `${typeLabel[p.type]} · ${distM} m à vol d'oiseau · ~${t} min en ${modeLbl}`;
+    document.getElementById('d-nearest-btn').onclick = ()=>{
+      map.flyTo([p.lat, p.lon], 16, {duration:0.6});
+      L.popup({closeButton:true}).setLatLng([p.lat, p.lon])
+        .setContent(`<b>${p.name}</b><br><span style="color:#9AA3B5;font-size:12px;">${typeLabel[p.type]} — donnée fictive</span>`)
+        .openOn(map);
+    };
+  }
+
+  document.getElementById('d-exp-val').textContent = (cell.exposition*100).toFixed(0)+' / 100';
+  document.getElementById('d-exp-bar').style.width = (cell.exposition*100).toFixed(0)+'%';
+
+  document.getElementById('d-walk').textContent = cell.walkMin+' min';
+  document.getElementById('d-bike').textContent = cell.bikeMin+' min';
+  document.getElementById('d-transit').textContent = cell.transitMin+' min';
+
+  document.getElementById('d-pop').textContent = cell.population+' hab. (estimation)';
+  const isolated = accessMinutesFor(cell, state.mode) > state.threshold;
+  const dIsole = document.getElementById('d-isole');
+  dIsole.textContent = isolated ? `Oui (> ${state.threshold} min)` : `Non (≤ ${state.threshold} min)`;
+  dIsole.style.color = isolated ? 'var(--hot)' : 'var(--good)';
+
+  document.getElementById('d-vul-old').textContent = cell.pctOld+' %';
+  document.getElementById('d-vul-pauv').textContent = cell.pctPauv+' %';
+
+  const v = valueFor(cell);
+  document.getElementById('d-combine').textContent = (v*100).toFixed(0)+' / 100';
+  document.getElementById('d-combine-bar').style.width = (v*100).toFixed(0)+'%';
+  document.getElementById('d-combine-bar').style.background = colorFor(v,1);
+}
+
+// ---------- Controls wiring ----------
+document.querySelectorAll('input[name=viewmode]').forEach(r=>{
+  r.addEventListener('change', e=>{
+    state.viewMode = e.target.value;
+    document.getElementById('mode-panel').style.opacity = (state.viewMode==='acces'||state.viewMode==='combine') ? 1 : 0.4;
+    document.querySelectorAll('#mode-seg button').forEach(b=>b.disabled = !(state.viewMode==='acces'||state.viewMode==='combine'));
+    document.getElementById('weights-panel').style.opacity = state.viewMode==='combine' ? 1 : 0.4;
+    document.querySelectorAll('#weights-panel input').forEach(i=>i.disabled = state.viewMode!=='combine');
+    repaint();
+    if (selectedCell) selectCell(selectedCell, selectedRect);
+  });
+});
+
+document.querySelectorAll('#mode-seg button').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    if (btn.disabled) return;
+    document.querySelectorAll('#mode-seg button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    state.mode = btn.dataset.mode;
+    repaint();
+    updateStatPanel();
+    if (selectedCell) selectCell(selectedCell, selectedRect);
+  });
+});
+
+document.getElementById('stat-threshold').addEventListener('input', (e)=>{
+  const v = parseInt(e.target.value);
+  state.threshold = isNaN(v) ? 10 : Math.max(1, Math.min(60, v));
+  updateStatPanel();
+  if (selectedCell) selectCell(selectedCell, selectedRect);
+});
+
+['exp','acc','vul'].forEach(key=>{
+  const input = document.getElementById('w-'+key);
+  const out = document.getElementById('out-w-'+key);
+  input.addEventListener('input', ()=>{
+    state.weights[key] = parseFloat(input.value);
+    out.textContent = parseFloat(input.value).toFixed(2);
+    repaint();
+    if (selectedCell) selectCell(selectedCell, selectedRect);
+  });
+});
+
+document.querySelectorAll('.pt-toggle').forEach(cb=>{
+  cb.addEventListener('change', ()=>{
+    const type = cb.dataset.type;
+    if (cb.checked) map.addLayer(ptLayers[type]);
+    else map.removeLayer(ptLayers[type]);
+  });
+});
+
+document.getElementById('toggle-priorite').addEventListener('change', (e)=>{
+  if (e.target.checked) priorityLayer.addTo(map);
+  else map.removeLayer(priorityLayer);
+});
+
+repaint();
+updateStatPanel();
+</script>
+</body>
+</html>

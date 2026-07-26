@@ -1,0 +1,24 @@
+# Données volumineuses - jamais commitées
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/raw/manifest.json
+!data/processed/.gitkeep
+
+# OSM / GTFS bruts
+*.osm.pbf
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# r5py cache
+*.mapdb
+*.mapdb.p
+
+# OS / éditeurs
+.DS_Store
+.vscode/

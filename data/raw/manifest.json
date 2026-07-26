@@ -1,0 +1,47 @@
+{
+  "downloaded_at": "2026-07-26T21:19:57.214987+00:00",
+  "icu_date": "2024-06-01T22:30:00+02:00",
+  "datasets": {
+    "vagues-de-chaleur-lieux-rafraichis": {
+      "file": "lieux_rafraichis.geojson",
+      "features": 55,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00"
+    },
+    "fontaines-a-boire": {
+      "file": "fontaines.geojson",
+      "features": 476,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00"
+    },
+    "espaces-verts": {
+      "file": "espaces_verts.geojson",
+      "features": 4288,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00"
+    },
+    "access-erp-vt": {
+      "file": "access_erp.geojson",
+      "features": 1585,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00"
+    },
+    "carte-icu": {
+      "file": "carte_icu.geojson",
+      "features": 931,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00",
+      "icu_date": "2024-06-01T22:30:00+02:00",
+      "note": "Scénario unique (nuit juin 2024, résolution 150 m). Champ `icu` catégoriel (intervalles texte, ex. \"[2;3[\"). icu_date à propager aux étapes suivantes."
+    },
+    "reseau_cyclable": {
+      "dataset_id": "reseau-cyclable-et-vert",
+      "file": "reseau_cyclable.geojson",
+      "features": 5899,
+      "deprecated": true,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00",
+      "note": "Jeu déprécié. À remplacer par amenagements-cyclables (schéma BNAC) dès que ce dernier sera publié sur le portail."
+    },
+    "tisseo-gtfs": {
+      "file": "tisseo_gtfs.zip",
+      "size_bytes": 9053902,
+      "downloaded_at": "2026-07-26T21:19:57.214987+00:00",
+      "note": "GTFS actuel (non daté juin 2024). À traiter comme scénario de référence, pas une reconstitution historique exacte — cf. docs/etape2_specs_techniques.md §7."
+    }
+  }
+}
