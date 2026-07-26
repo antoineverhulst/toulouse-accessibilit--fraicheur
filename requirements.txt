@@ -12,3 +12,4 @@ fiona>=1.9
 # Utilitaires
 tqdm>=4.66
 python-dotenv>=1.0
+py7zr>=0.20       # Extraction des archives .7z imbriquées dans les zips INSEE (Filosofi)
