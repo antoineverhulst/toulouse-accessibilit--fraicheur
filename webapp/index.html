@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Toulouse + Fraîche — Pièges à chaleur</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* Thème clair "brique toulousaine" — ocre chaud. --cool/--warm/--hot restent
+       inchangés : ils encodent le dégradé de chaleur sur la carte (données, pas
+       décoration) et ne doivent pas être confondus avec les tons du thème général. */
+    --bg: #FAF3E6;
+    --panel: #F2E4C9;
+    --panel-2: #ECD9B5;
+    --line: #CBAE85;
+    --text: #4A3423;
+    --text-dim: #6B5238;
+    --brick: #C86B4F;
+    --brick-soft: #C86B4F33;
+    --cool: #3E93B8;
+    --hot: #E4572E;
+    --warm: #F0A860;
+    --good: #256B49;
+    --nodata: #4a5265;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:'IBM Plex Sans',sans-serif;}
+  /* height (pas min-height) : avec seulement min-height, une piste de grille en
+     1fr n'a pas de hauteur de conteneur définie pour se répartir dessus au tout
+     premier passage de mise en page — elle se coince parfois sur son plancher
+     (340px) jusqu'à ce qu'un événement quelconque force un nouveau calcul. Une
+     hauteur définie rend la résolution du 1fr déterministe dès le premier rendu. */
+  #app{display:grid;grid-template-rows:auto auto auto minmax(500px,1fr) auto;height:100vh;}
+
+  header.top{
+    grid-row:1;
+    display:flex;align-items:center;gap:14px;
+    padding:24px 20px;
+    border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg, var(--bg) 0%, var(--panel) 60%, var(--panel-2) 100%);
+    position:relative;
+    overflow:hidden;
+  }
+  header.top svg.skyline{position:absolute;right:0;bottom:0;opacity:0.14;height:64px;}
+  header.top h1{font-family:'Fraunces',serif;font-weight:600;font-size:22px;margin:0;letter-spacing:0.2px;}
+  header.top .tag{
+    font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:0.06em;text-transform:uppercase;
+    color:var(--good);background:#256B4918;border:1px solid #256B4955;border-radius:20px;padding:3px 10px;
+  }
+  header.top .sub{font-size:13px;color:var(--text-dim);margin-top:5px;}
+
+  #stat-bar{
+    grid-row:2;background:var(--panel);border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:34px 20px;min-height:150px;
+  }
+  #stat-bar .stat-eyebrow{
+    font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-dim);margin-bottom:8px;
+  }
+  #stat-bar .stat-value{font-family:'Fraunces',serif;font-weight:700;font-size:56px;line-height:1.2;}
+  #stat-bar .stat-label{font-size:13px;color:var(--text-dim);line-height:1.4;max-width:360px;flex:1 1 260px;}
+  #stat-bar .stat-controls{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim);margin-left:auto;}
+  #stat-bar input[type=number]{width:48px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:4px 6px;font-family:'IBM Plex Mono';text-align:center;}
+  #stat-bar .stat-mode-echo{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--text);}
+
+  #params-bar{
+    grid-row:3;background:var(--panel);border-bottom:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px;
+  }
+  #params-bar .panel{flex:1 1 0;min-width:175px;margin-bottom:0;padding:8px 10px 9px;}
+  #params-bar .panel h2{font-size:9.5px;margin-bottom:6px;}
+  #params-bar .radio-row{gap:2px;}
+  #params-bar .radio-opt{font-size:12px;gap:6px;padding:3px 5px;}
+  #params-bar .seg{margin-top:5px;}
+  #params-bar .seg button{padding:5px 3px;font-size:11px;}
+  #params-bar .slider-row{margin-top:6px;}
+  #params-bar .slider-row label{font-size:11px;margin-bottom:2px;}
+  #params-bar .footnote{font-size:9.5px;margin-top:2px;}
+  #params-bar .layer-toggle{font-size:12px;padding:3px 2px;gap:6px;}
+  #params-bar .layer-toggle .swatch{width:9px;height:9px;}
+
+  #map-row{
+    grid-row:4;display:grid;grid-template-columns:1fr 340px;min-height:500px;
+  }
+  #map{width:100%;height:100%;min-height:500px;background:var(--bg);}
+  /* Le pane des carreaux est fusionné avec le fond de carte (mix-blend-mode) pour
+     laisser transparaître les rues et labels sous la couleur des carreaux, plutôt
+     que de les recouvrir. Le mode de fusion dépend du fond choisi (clair/sombre —
+     voir la constante BASEMAP dans le script) : appliqué en JS, pas figé ici. Le
+     pane des points frais (pointsPane) n'est volontairement PAS concerné : ses
+     marqueurs doivent rester lisibles en couleur pleine. */
+  #map-loading{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:#FAF3E6cc;color:var(--text-dim);font-family:'IBM Plex Mono',monospace;font-size:13px;
+    z-index:1000;pointer-events:none;
+  }
+  #detail-panel{
+    margin:0;border-radius:0;border:none;border-left:1px solid var(--line);
+    background:var(--panel-2);height:100%;overflow-y:auto;padding:16px;
+  }
+
+  .footnote-row{grid-row:5;padding:10px 16px 16px;background:var(--panel);}
+
+  .panel{
+    background:var(--panel-2);border:1px solid var(--line);border-radius:10px;
+    padding:14px 14px 16px;margin-bottom:14px;
+  }
+  .panel h2{
+    font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-dim);margin:0 0 10px;
+  }
+  .radio-row{display:flex;flex-direction:column;gap:6px;}
+  .radio-opt{
+    display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;
+    padding:6px 8px;border-radius:6px;transition:background .15s;
+  }
+  .radio-opt:hover{background:rgba(74,52,35,.07);}
+  .radio-opt input{accent-color:var(--brick);}
+  .seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:8px;}
+  .seg button{
+    flex:1;padding:7px 4px;background:transparent;border:none;color:var(--text-dim);
+    font-family:'IBM Plex Sans';font-size:12.5px;cursor:pointer;border-right:1px solid var(--line);
+  }
+  .seg button:last-child{border-right:none;}
+  .seg button.active{background:var(--brick-soft);color:var(--brick);font-weight:600;}
+  .seg button:disabled{opacity:0.35;cursor:not-allowed;}
+  .slider-row{margin-top:10px;}
+  .slider-row label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-dim);margin-bottom:4px;}
+  .slider-row output{font-family:'IBM Plex Mono';color:var(--text);}
+  input[type=range]{width:100%;accent-color:var(--brick);}
+  .layer-toggle{
+    display:flex;align-items:center;gap:8px;font-size:13px;padding:5px 2px;cursor:pointer;
+  }
+  .swatch{width:11px;height:11px;border-radius:50%;flex:0 0 auto;}
+  #detail-empty{font-size:13px;color:var(--text-dim);line-height:1.5;}
+  .detail-row{display:flex;justify-content:space-between;align-items:baseline;margin:8px 0 3px;font-size:13px;}
+  .detail-row .lbl{color:var(--text-dim);}
+  .detail-row .val{font-family:'IBM Plex Mono';font-weight:500;}
+  .detail-row .val.nodata{color:var(--text-dim);font-style:italic;font-weight:400;}
+  .bar-track{height:6px;background:var(--bg);border-radius:4px;overflow:hidden;margin-bottom:10px;}
+  .bar-fill{height:100%;border-radius:4px;}
+  .detail-title{font-family:'Fraunces',serif;font-size:16px;font-weight:600;margin:0 0 2px;}
+  .detail-sub{font-size:11.5px;color:var(--text-dim);font-family:'IBM Plex Mono';margin-bottom:10px;}
+  .footnote{font-size:11px;color:var(--text-dim);line-height:1.5;margin-top:4px;}
+  .leaflet-popup-content-wrapper{background:var(--panel-2);color:var(--text);border-radius:8px;}
+  .leaflet-popup-tip{background:var(--panel-2);}
+  a.leaflet-popup-close-button{color:var(--text-dim) !important;}
+  .hl-marker{position:relative;width:22px;height:22px;}
+  .hl-marker .ring{position:absolute;top:0;left:0;width:22px;height:22px;border-radius:50%;border:2px solid currentColor;animation:hl-pulse 1.6s ease-out infinite;}
+  .hl-marker .core{position:absolute;top:5px;left:5px;width:12px;height:12px;border-radius:50%;border:2px solid var(--text);}
+  @keyframes hl-pulse{0%{transform:scale(0.35);opacity:1;}100%{transform:scale(1.7);opacity:0;}}
+  .nearest-box{display:flex;align-items:center;gap:9px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px;}
+  .nearest-box .swatch{width:13px;height:13px;}
+  .nearest-name{font-size:13px;font-weight:500;}
+  .nearest-meta{font-size:11.5px;color:var(--text-dim);font-family:'IBM Plex Mono',monospace;margin-top:1px;}
+  .nearest-btn{background:var(--brick-soft);color:var(--brick);border:1px solid #C86B4F66;border-radius:6px;padding:5px 9px;font-size:11.5px;cursor:pointer;font-family:'IBM Plex Sans';white-space:nowrap;}
+  .nearest-btn:hover{background:#C86B4F40;}
+
+  @media (max-width: 860px){
+    #app{grid-template-rows:auto auto auto 60vh auto;}
+    #map-row{grid-template-columns:1fr;grid-template-rows:50vh auto;}
+    #detail-panel{border-left:none;border-top:1px solid var(--line);max-height:280px;}
+    #stat-bar .stat-controls{margin-left:0;}
+    #params-bar .panel{flex:1 1 100%;max-width:none;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header class="top">
+    <svg class="skyline" viewBox="0 0 300 64" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0" y="40" width="18" height="24" fill="#C86B4F"/>
+      <rect x="20" y="28" width="14" height="36" fill="#C86B4F"/>
+      <circle cx="70" cy="30" r="14" fill="none" stroke="#C86B4F" stroke-width="2.5"/>
+      <rect x="60" y="30" width="20" height="34" fill="#C86B4F"/>
+      <rect x="95" y="20" width="10" height="44" fill="#C86B4F"/>
+      <rect x="110" y="34" width="24" height="30" fill="#C86B4F"/>
+      <rect x="150" y="12" width="6" height="52" fill="#C86B4F"/>
+      <rect x="160" y="38" width="30" height="26" fill="#C86B4F"/>
+      <rect x="210" y="30" width="16" height="34" fill="#C86B4F"/>
+      <rect x="230" y="22" width="12" height="42" fill="#C86B4F"/>
+      <rect x="250" y="36" width="40" height="28" fill="#C86B4F"/>
+    </svg>
+    <div>
+      <h1>Toulouse + Fraîche — Cartographie des pièges à chaleur</h1>
+      <div class="sub">Grille INSEE Filosofi 200 m · carte ICU · temps de trajet réels (r5py)</div>
+    </div>
+    <span class="tag" style="margin-left:auto;">Données réelles — pipeline Toulouse Métropole</span>
+  </header>
+
+  <div id="stat-bar">
+    <div>
+      <div class="stat-eyebrow">Population isolée d'un repère de fraîcheur</div>
+      <div class="stat-value" id="stat-pct">—</div>
+    </div>
+    <div class="stat-label">de la population estimée est à plus de <span id="stat-thresh-echo">15</span> min d'un repère de fraîcheur (ou hors de portée).</div>
+    <div class="stat-controls">
+      <span>Seuil :</span>
+      <input type="number" id="stat-threshold" min="1" max="60" value="15"> min
+      <span class="stat-mode-echo" id="stat-mode-echo">🚶 Marche</span>
+    </div>
+  </div>
+
+  <div id="params-bar">
+
+    <div class="panel">
+      <h2>Ce que montre la carte</h2>
+      <div class="radio-row" id="view-mode-radios">
+        <label class="radio-opt"><input type="radio" name="viewmode" value="combine" checked> Indice combiné "piège à chaleur"</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="exposition"> Exposition à la chaleur (ICU)</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="acces"> Déficit d'accès à un point frais</label>
+        <label class="radio-opt"><input type="radio" name="viewmode" value="vulnerabilite"> Vulnérabilité de la population</label>
+      </div>
+    </div>
+
+    <div class="panel" id="mode-panel">
+      <h2>Mode de déplacement (pour le déficit d'accès)</h2>
+      <div class="seg" id="mode-seg">
+        <button data-mode="marche" class="active">Marche</button>
+        <button data-mode="velo">Vélo</button>
+        <button data-mode="tc">Transport commun</button>
+      </div>
+      <div class="footnote" style="margin-top:7px;line-height:1.45;">
+        Temps calculés en journée (lundi 10h) —
+        <span title="L'exposition ICU est mesurée la nuit (22h30–23h30), mais les points frais (parcs, fontaines, lieux climatisés) sont diurnes. Les temps de trajet reflètent la capacité réelle à s'y rendre, pas la situation à 22h30." style="cursor:help;border-bottom:1px dotted var(--text-dim);">pourquoi pas à l'heure de la mesure ICU ?</span>
+      </div>
+    </div>
+
+    <div class="panel" id="weights-panel">
+      <h2>Pondération de l'indice combiné</h2>
+      <div class="slider-row">
+        <label>Exposition <output id="out-w-exp">0.40</output></label>
+        <input type="range" id="w-exp" min="0" max="1" step="0.05" value="0.40">
+      </div>
+      <div class="slider-row">
+        <label>Déficit d'accès <output id="out-w-acc">0.35</output></label>
+        <input type="range" id="w-acc" min="0" max="1" step="0.05" value="0.35">
+      </div>
+      <div class="slider-row">
+        <label>Vulnérabilité <output id="out-w-vul">0.25</output></label>
+        <input type="range" id="w-vul" min="0" max="1" step="0.05" value="0.25">
+      </div>
+      <div class="footnote">Les 3 poids sont renormalisés pour sommer à 1. Carreaux sans donnée sur l'une des 3 composantes : grisés (non calculables).</div>
+    </div>
+
+    <div class="panel">
+      <h2>Repères de fraîcheur</h2>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="fontaine" checked> <span class="swatch" style="background:#3E93B8;"></span> Fontaines à boire</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="vert" checked> <span class="swatch" style="background:#4FA87E;"></span> Espaces verts</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="climatise" checked> <span class="swatch" style="background:#C86B4F;"></span> Lieux climatisés (ERP)</label>
+      <div class="footnote">Visibles à partir du zoom quartier (≥ niveau 13) — en vue d'ensemble de la métropole, 4 665 points ne seraient pas lisibles individuellement.</div>
+    </div>
+
+  </div>
+
+  <div id="map-row">
+    <div style="position:relative;">
+      <div id="map"></div>
+      <div id="map-loading">Chargement des carreaux…</div>
+    </div>
+
+    <div class="panel" id="detail-panel">
+      <h2>Carreau sélectionné</h2>
+      <div id="detail-empty">Cliquez sur un carreau de la carte pour voir le détail des indicateurs qui le composent.</div>
+      <div id="detail-content" style="display:none;">
+        <div class="detail-title" id="d-title">—</div>
+        <div class="detail-sub" id="d-sub">—</div>
+
+        <div class="nearest-box" id="d-nearest-box">
+          <span class="swatch" id="d-nearest-swatch" style="border-radius:50%;"></span>
+          <div style="flex:1;">
+            <div class="nearest-name" id="d-nearest-name">—</div>
+            <div class="nearest-meta" id="d-nearest-meta">—</div>
+          </div>
+          <button class="nearest-btn" id="d-nearest-btn">Centrer</button>
+        </div>
+
+        <div class="detail-row"><span class="lbl">Exposition ICU</span><span class="val" id="d-exp-val">—</span></div>
+        <div class="bar-track"><div class="bar-fill" id="d-exp-bar" style="background:var(--hot);width:0%;"></div></div>
+
+        <div class="detail-row"><span class="lbl">Trajet à pied</span><span class="val" id="d-walk">—</span></div>
+        <div class="detail-row"><span class="lbl">Trajet à vélo</span><span class="val" id="d-bike">—</span></div>
+        <div class="detail-row"><span class="lbl">Trajet en TC</span><span class="val" id="d-transit">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl">Population estimée</span><span class="val" id="d-pop">—</span></div>
+        <div class="detail-row"><span class="lbl">Isolé du repère (mode actuel)</span><span class="val" id="d-isole">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl">Population 65 ans et +</span><span class="val" id="d-vul-old">—</span></div>
+        <div class="detail-row"><span class="lbl">Ménages pauvres (est.)</span><span class="val" id="d-vul-pauv">—</span></div>
+        <div class="detail-row"><span class="lbl">Logements avant 1970</span><span class="val" id="d-vul-bati">—</span></div>
+
+        <div class="detail-row" style="margin-top:10px;"><span class="lbl" style="font-weight:600;color:var(--text);">Indice combiné</span><span class="val" id="d-combine" style="font-size:15px;">—</span></div>
+        <div class="bar-track"><div class="bar-fill" id="d-combine-bar" style="background:var(--brick);width:0%;"></div></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footnote-row">
+    <div class="footnote">
+      Données réelles : grille INSEE Filosofi 200 m, carte ICU (data.toulouse-metropole.fr, nuit du
+      1<sup>er</sup> juin 2024), temps de trajet calculés avec r5py (réseau OSM + GTFS Tisséo actuel).
+      Certains carreaux périphériques n'ont pas de mesure ICU ou de temps de trajet calculé (hors
+      emprise de la carte ICU ou hors de portée du réseau/GTFS dans le temps imparti) : ils sont
+      grisés sur la carte plutôt que dotés d'une valeur arbitraire.
+    </div>
+    <div class="footnote" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--text-dim);">
+      <strong style="color:var(--text);">À propos des données ·</strong>
+      L'exposition à la chaleur est issue d'une mesure nocturne (22h30–23h30, juin 2024), heure à laquelle les îlots de chaleur urbains sont les plus marqués.
+      Les temps de trajet vers un point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, fontaines et lieux climatisés sont réellement accessibles.
+      <strong>Cette carte ne représente pas la situation à 22h30</strong> : elle croise un risque nocturne (chaleur persistante, difficile de dormir) avec une accessibilité diurne (capacité à rejoindre un point frais en journée) pour identifier les quartiers les plus exposés.
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+// ---------- Config ----------
+const CENTER = [43.6045, 1.4442]; // Capitole
+const DATA_CARREAUX = '../data/processed/carreaux.geojson';
+const DATA_POINTS   = '../data/processed/points_frais.geojson';
+
+// Fond de carte + mode de fusion assorti pour le pane des carreaux. Un fond clair
+// (voyager) et multiply se marient bien : le blanc du fond laisse la couleur du
+// carreau quasi intacte, seules les rues/labels plus sombres se soustraient
+// visuellement — c'est le cas d'usage classique de multiply. Un fond sombre
+// (dark_all) écraserait les couleurs vers le noir avec multiply (base déjà sombre
+// * blend ≈ toujours sombre) ; hard-light s'en sort mieux car il laisse les tons
+// chauds (rouge/orange, canal dominant > 128) "éclairer" par-dessus le fond plutôt
+// que le multiplier. Changer BASEMAP bascule l'URL des tuiles ET le blend mode
+// assorti d'un seul coup, sans dépendre d'un round-trip pour comparer les deux.
+const BASEMAP = 'voyager'; // 'voyager' | 'dark_all'
+const BASEMAP_TILES = {
+  voyager: {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    blend: 'multiply',
+  },
+  dark_all: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    blend: 'hard-light',
+  },
+};
+
+// ---------- Access helpers ----------
+function accessMinutesFor(props, mode){
+  if (mode==="marche") return props.walk_min;
+  if (mode==="velo") return props.bike_min;
+  return props.transit_min;
+}
+function accessDeficitNorm(props, mode){
+  const m = accessMinutesFor(props, mode);
+  if (m === null || m === undefined) return null;
+  return Math.max(0, Math.min(1, m/30)); // 0-30min mapped to 0-1
+}
+
+// ---------- Color scale ----------
+function lerp(a,b,t){return a+(b-a)*t;}
+function hexToRgb(h){h=h.replace('#','');return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+function rgbToCss(r,g,b,a){return `rgba(${r},${g},${b},${a})`;}
+const COOL=hexToRgb('3E93B8'), WARM=hexToRgb('F0A860'), HOT=hexToRgb('E4572E');
+function colorForRgb(value){ // value 0..1 -> [r,g,b]
+  if (value<0.5){
+    const t=value/0.5;
+    return [lerp(COOL[0],WARM[0],t),lerp(COOL[1],WARM[1],t),lerp(COOL[2],WARM[2],t)];
+  }
+  const t=(value-0.5)/0.5;
+  return [lerp(WARM[0],HOT[0],t),lerp(WARM[1],HOT[1],t),lerp(WARM[2],HOT[2],t)];
+}
+function colorFor(value, alpha){ // value 0..1 -> couleur de remplissage (carte, barres)
+  const c = colorForRgb(value);
+  return rgbToCss(Math.round(c[0]),Math.round(c[1]),Math.round(c[2]), alpha!==undefined?alpha:0.55+value*0.25);
+}
+// Le dégradé bleu→orange→rouge est calibré comme couleur de REMPLISSAGE (carreaux,
+// barres), pas comme couleur de TEXTE : sur le thème clair actuel, ses tons médians
+// (WARM/HOT) n'offrent plus assez de contraste utilisés tels quels en texte sur un
+// fond --panel clair (~1.9:1, illisible). On mélange donc la teinte avec l'encre du
+// thème (même valeur que --text/MAP_INK, déclarée plus bas) pour garder le code
+// couleur (plus rouge = plus grave) tout en restant lisible (~4.5-5.9:1 sur --panel
+// selon la valeur).
+function colorForText(value){
+  const c = colorForRgb(value);
+  const ink = hexToRgb('4A3423'); // = --text / MAP_INK
+  const r = Math.round(lerp(ink[0], c[0], 0.4));
+  const g = Math.round(lerp(ink[1], c[1], 0.4));
+  const b = Math.round(lerp(ink[2], c[2], 0.4));
+  return rgbToCss(r,g,b,1);
+}
+const NODATA_FILL = '#4a5265';
+// Contours/traits sur la carte (sélection, survol, liaison au point frais, contour
+// des marqueurs) : rendus sur canvas, donc en JS et pas en CSS (un fillStyle/
+// strokeStyle canvas ne résout pas var()). Miroir de --text (encre brune du thème) —
+// un contour sombre reste lisible sur le fond de carte clair (voyager) comme sur
+// les couleurs du dégradé de chaleur, contrairement à l'ancien blanc cassé pensé
+// pour un thème sombre.
+const MAP_INK = '#4A3423';
+
+// ---------- Échelle de couleur par quantiles ----------
+// La normalisation min-max sur [0,1] suppose une distribution étalée uniformément
+// sur toute l'étendue théorique. En pratique exposition/vulnerabilite/combine sont
+// concentrées sur une partie de [0,1] (ex. exposition = rang/3, 4 valeurs seulement) :
+// coloré linéairement, presque tout finit dans la même bande de teinte. On transforme
+// donc chaque valeur en son rang percentile (0 = plus basse valeur observée, 1 = plus
+// haute) au sein de la distribution réelle des carreaux, avant de la passer à colorFor.
+// Le rang est interpolé entre les deux valeurs triées encadrantes pour rester continu
+// (pas de bandes discrètes).
+function percentileRank(sorted, value){
+  const n = sorted.length;
+  if (n === 0) return 0.5;
+  if (value <= sorted[0]) return 0;
+  if (value >= sorted[n-1]) return 1;
+  let lo = 0, hi = n - 1;
+  while (lo < hi){
+    const mid = (lo+hi) >> 1;
+    if (sorted[mid] < value) lo = mid+1; else hi = mid;
+  }
+  const before = sorted[lo-1], after = sorted[lo];
+  const frac = (after > before) ? (value-before)/(after-before) : 0;
+  return (lo-1+frac) / (n-1);
+}
+
+// exposition/vulnerabilite (et acces, par mode) ne dépendent pas des poids —
+// calculés une fois après chargement. "combine" dépend des poids ET du mode
+// (déficit d'accès), donc reconstruit à la volée dans repaint().
+let quantileScales = {
+  exposition: [], vulnerabilite: [], acces: {marche:[], velo:[], tc:[]}, combine: [],
+};
+
+function buildStaticQuantileScales(carreauxData){
+  const expVals=[], vulVals=[], accVals={marche:[], velo:[], tc:[]};
+  carreauxData.features.forEach(f=>{
+    const p = f.properties;
+    if (p.exposition!==null && p.exposition!==undefined) expVals.push(p.exposition);
+    if (p.vulnerabilite!==null && p.vulnerabilite!==undefined) vulVals.push(p.vulnerabilite);
+    ['marche','velo','tc'].forEach(mode=>{
+      const d = accessDeficitNorm(p, mode);
+      if (d!==null) accVals[mode].push(d);
+    });
+  });
+  expVals.sort((a,b)=>a-b);
+  vulVals.sort((a,b)=>a-b);
+  Object.values(accVals).forEach(arr=>arr.sort((a,b)=>a-b));
+  quantileScales.exposition = expVals;
+  quantileScales.vulnerabilite = vulVals;
+  quantileScales.acces = accVals;
+}
+
+function rebuildCombineScale(){
+  if (!carreauxLayer) return;
+  const vals = [];
+  const w = normWeights();
+  carreauxLayer.eachLayer(l=>{
+    const p = l.feature.properties;
+    const exp = p.exposition, vul = p.vulnerabilite;
+    const acc = accessDeficitNorm(p, state.mode);
+    if (exp===null||exp===undefined||acc===null||vul===null||vul===undefined) return;
+    vals.push(w.exp*exp + w.acc*acc + w.vul*vul);
+  });
+  vals.sort((a,b)=>a-b);
+  quantileScales.combine = vals;
+}
+
+// Transforme une valeur brute (domaine 0-1 "métier") en son rang percentile
+// dans la distribution réelle du même indicateur, pour la coloration uniquement
+// — les valeurs brutes affichées dans le panneau de détail ne sont pas touchées.
+function quantileColorValue(viewMode, mode, rawValue){
+  if (rawValue===null||rawValue===undefined) return rawValue;
+  let sorted;
+  if (viewMode==="exposition") sorted = quantileScales.exposition;
+  else if (viewMode==="vulnerabilite") sorted = quantileScales.vulnerabilite;
+  else if (viewMode==="acces") sorted = quantileScales.acces[mode];
+  else sorted = quantileScales.combine;
+  if (!sorted || sorted.length===0) return rawValue;
+  return percentileRank(sorted, rawValue);
+}
+
+// ---------- State ----------
+let state = {
+  viewMode: "combine",
+  mode: "marche",
+  weights: {exp:0.40, acc:0.35, vul:0.25},
+  // Seuil d'isolement (minutes) par mode — chaque mode garde le sien en mémoire,
+  // pas de valeur unique partagée (15 min à pied/vélo n'a pas le même sens que 15 min en TC).
+  thresholds: {marche:15, velo:15, tc:45},
+};
+
+function currentThreshold(){
+  return state.thresholds[state.mode];
+}
+
+function normWeights(){
+  const s = state.weights.exp+state.weights.acc+state.weights.vul;
+  return s>0 ? {exp:state.weights.exp/s, acc:state.weights.acc/s, vul:state.weights.vul/s} : {exp:0.33,acc:0.33,vul:0.34};
+}
+
+// Composite value for a carreau. Returns null when the metric currently shown
+// (or, for "combine", any of its 3 inputs) has no data for this cell — callers
+// must render that as "no data", never as 0.
+function valueFor(props){
+  if (state.viewMode==="exposition") return (props.exposition===null||props.exposition===undefined) ? null : props.exposition;
+  if (state.viewMode==="acces") return accessDeficitNorm(props, state.mode);
+  if (state.viewMode==="vulnerabilite") return (props.vulnerabilite===null||props.vulnerabilite===undefined) ? null : props.vulnerabilite;
+  const exp = props.exposition;
+  const acc = accessDeficitNorm(props, state.mode);
+  const vul = props.vulnerabilite;
+  if (exp===null||exp===undefined||acc===null||vul===null||vul===undefined) return null;
+  const w = normWeights();
+  return w.exp*exp + w.acc*acc + w.vul*vul;
+}
+
+function styleForFeature(feature){
+  const raw = valueFor(feature.properties);
+  if (raw===null || raw===undefined || Number.isNaN(raw)){
+    return {stroke:false, fillColor:NODATA_FILL, fillOpacity:0.28};
+  }
+  // colorFor() encode déjà une opacité variable dans le rgba() qu'elle renvoie
+  // (0.55 + valeur*0.25) — fillOpacity reste à 1 pour ne pas la multiplier une
+  // seconde fois côté Leaflet (le double avait pour effet de rendre les
+  // carreaux à forte valeur plus transparents que prévu, pas moins).
+  const v = quantileColorValue(state.viewMode, state.mode, raw);
+  return {stroke:false, fillColor:colorFor(v), fillOpacity:1};
+}
+
+// ---------- Map ----------
+const map = L.map('map', {zoomControl:true, attributionControl:true}).setView(CENTER, 12.6);
+L.tileLayer(BASEMAP_TILES[BASEMAP].url, {
+  attribution:'&copy; OpenStreetMap contributors &copy; CARTO',
+  subdomains:'abcd', maxZoom:19
+}).addTo(map);
+
+// Leaflet mesure la taille de son conteneur au chargement, avant que les polices
+// web (Fraunces, IBM Plex) n'aient fini de charger. Leur bascule (FOUT) modifie
+// la hauteur des lignes "auto" de l'en-tête/barre de stats/barre de paramètres,
+// ce qui décale d'autant la hauteur réellement disponible pour #map-row — la
+// carte apparaît alors plus petite qu'elle ne l'est vraiment jusqu'à la première
+// interaction qui force un recalcul. Un ResizeObserver corrige ça pour de bon,
+// quelle que soit la cause du changement de taille (polices, resize, mobile…).
+if ('ResizeObserver' in window){
+  new ResizeObserver(()=>map.invalidateSize()).observe(document.getElementById('map'));
+}
+
+// Deux panes + deux renderers Canvas séparés (au lieu d'un seul partagé) : le
+// mix-blend-mode appliqué au pane des carreaux (pour laisser transparaître le
+// fond de carte) ne doit pas déteindre sur les points frais, qui doivent rester
+// lisibles avec leurs couleurs pleines. Chaque pane reste un seul <canvas> (pas
+// un élément par carreau/point), donc les 27 667 polygones et les 4 665 points
+// restent chacun peu coûteux à redessiner au zoom/pan.
+map.createPane('carreauxPane');
+map.getPane('carreauxPane').style.zIndex = 380; // sous overlayPane (400) : le
+  // surlignage du point frais sélectionné (dans overlayPane) reste au-dessus.
+map.getPane('carreauxPane').style.mixBlendMode = BASEMAP_TILES[BASEMAP].blend;
+map.createPane('pointsPane');
+map.getPane('pointsPane').style.zIndex = 390; // au-dessus des carreaux, sous overlayPane.
+
+const canvasRendererCarreaux = L.canvas({padding: 0.5, pane: 'carreauxPane'});
+const canvasRendererPoints = L.canvas({padding: 0.5, pane: 'pointsPane'});
+
+let carreauxLayer = null;
+let pointsById = new Map();
+const typeColor = {fontaine:'#3E93B8', vert:'#4FA87E', climatise:'#C86B4F'};
+const typeLabel = {fontaine:'Fontaine à boire', vert:'Espace vert', climatise:'Lieu climatisé (ERP)'};
+const ptLayers = {fontaine:L.layerGroup(), vert:L.layerGroup(), climatise:L.layerGroup()};
+
+// En vue d'ensemble de la métropole, 4 665 points illisibles individuellement ne
+// font qu'encombrer la carte — on ne les affiche qu'à partir d'un zoom "quartier".
+const MIN_POINTS_ZOOM = 13;
+
+function updatePointLayersVisibility(){
+  const zoomOk = map.getZoom() >= MIN_POINTS_ZOOM;
+  document.querySelectorAll('.pt-toggle').forEach(cb=>{
+    const type = cb.dataset.type;
+    const shouldShow = cb.checked && zoomOk;
+    const has = map.hasLayer(ptLayers[type]);
+    if (shouldShow && !has) map.addLayer(ptLayers[type]);
+    else if (!shouldShow && has) map.removeLayer(ptLayers[type]);
+  });
+}
+map.on('zoomend', updatePointLayersVisibility);
+
+function repaint(){
+  if (!carreauxLayer) return;
+  // Poids/mode ont pu changer depuis le dernier appel — l'échelle de quantiles
+  // de "combine" doit refléter la distribution actuelle, pas celle du chargement.
+  if (state.viewMode==="combine") rebuildCombineScale();
+  carreauxLayer.eachLayer(l=>{
+    if (l === selectedLayer) return; // garde le contour de sélection
+    l.setStyle(styleForFeature(l.feature));
+  });
+  if (selectedLayer) selectedLayer.setStyle({...styleForFeature(selectedLayer.feature), stroke:true, color:MAP_INK, weight:2});
+}
+
+function updateStatPanel(){
+  let totalPop = 0, isolatedPop = 0;
+  if (carreauxLayer){
+    carreauxLayer.eachLayer(l=>{
+      const p = l.feature.properties;
+      totalPop += p.population;
+      const m = accessMinutesFor(p, state.mode);
+      // Pas de temps de trajet calculé = hors de portée du réseau/GTFS dans la
+      // fenêtre r5py -> traité comme isolé (au moins aussi loin que le seuil).
+      const isolated = (m===null||m===undefined) ? true : m > currentThreshold();
+      if (isolated) isolatedPop += p.population;
+    });
+  }
+  const pct = totalPop>0 ? (isolatedPop/totalPop*100) : 0;
+  document.getElementById('stat-pct').textContent = pct.toFixed(0)+' %';
+  document.getElementById('stat-pct').style.color = colorForText(Math.min(1, pct/100));
+  document.getElementById('stat-thresh-echo').textContent = currentThreshold();
+  document.getElementById('stat-mode-echo').textContent = {marche:'🚶 Marche', velo:'🚲 Vélo', tc:'🚌 Transport commun'}[state.mode];
+}
+
+// ---------- Detail panel ----------
+let selectedLayer = null;
+let selectedFeature = null;
+const highlightLayer = L.layerGroup().addTo(map);
+
+function refreshHighlight(props){
+  highlightLayer.clearLayers();
+  const pt = pointsById.get(props.nearest_point_id);
+  if (!pt) return;
+  const [plon, plat] = pt.geometry.coordinates;
+  const [clon, clat] = turfCentroidApprox(selectedFeature.geometry);
+  L.polyline([[clat, clon], [plat, plon]], {
+    color:MAP_INK, weight:2, dashArray:'2,7', opacity:0.85
+  }).addTo(highlightLayer);
+  const icon = L.divIcon({
+    className:'',
+    html:`<div class="hl-marker" style="color:${typeColor[pt.properties.type]};"><div class="ring"></div><div class="core" style="background:${typeColor[pt.properties.type]};"></div></div>`,
+    iconSize:[22,22], iconAnchor:[11,11]
+  });
+  L.marker([plat, plon], {icon, zIndexOffset:1000, interactive:false}).addTo(highlightLayer);
+}
+
+// Centroïde approximatif (moyenne des sommets de l'anneau extérieur) — suffisant
+// pour positionner le trait de liaison vers le point frais, pas un calcul d'aire.
+function turfCentroidApprox(geometry){
+  const ring = geometry.type === 'Polygon' ? geometry.coordinates[0] : geometry.coordinates[0][0];
+  let sx=0, sy=0;
+  ring.forEach(([x,y])=>{sx+=x; sy+=y;});
+  return [sx/ring.length, sy/ring.length];
+}
+
+function fmtMin(m){
+  return (m===null||m===undefined) ? null : `${m.toFixed(0)} min`;
+}
+
+function selectCell(feature, layer){
+  if (selectedLayer) selectedLayer.setStyle(styleForFeature(selectedLayer.feature));
+  layer.setStyle({...styleForFeature(feature), stroke:true, color:MAP_INK, weight:2});
+  selectedLayer = layer;
+  selectedFeature = feature;
+  const props = feature.properties;
+
+  refreshHighlight(props);
+
+  document.getElementById('detail-empty').style.display='none';
+  document.getElementById('detail-content').style.display='block';
+
+  document.getElementById('d-title').textContent = props.cell_id;
+  document.getElementById('d-sub').textContent = `ICU du ${new Date(props.icu_date).toLocaleString('fr-FR', {day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit'})}`;
+
+  const pt = pointsById.get(props.nearest_point_id);
+  const nearestBox = document.getElementById('d-nearest-box');
+  if (pt){
+    nearestBox.style.display = 'flex';
+    document.getElementById('d-nearest-swatch').style.background = typeColor[pt.properties.type];
+    document.getElementById('d-nearest-name').textContent = pt.properties.name;
+    const distM = Math.round(props.nearest_point_dist_m);
+    const t = accessMinutesFor(props, state.mode);
+    const modeLbl = {marche:'marche', velo:'vélo', tc:'TC'}[state.mode];
+    const pmr = pt.properties.pmr_accessible===true ? ' · PMR ✓' : pt.properties.pmr_accessible===false ? ' · PMR non accessible' : '';
+    const tTxt = fmtMin(t) ? `~${fmtMin(t)} en ${modeLbl}` : `non atteint en ${modeLbl}`;
+    document.getElementById('d-nearest-meta').textContent = `${typeLabel[pt.properties.type]} · ${distM} m à vol d'oiseau · ${tTxt}${pmr}`;
+    document.getElementById('d-nearest-btn').onclick = ()=>{
+      map.flyTo([pt.geometry.coordinates[1], pt.geometry.coordinates[0]], 16, {duration:0.6});
+      L.popup({closeButton:true}).setLatLng([pt.geometry.coordinates[1], pt.geometry.coordinates[0]])
+        .setContent(`<b>${pt.properties.name}</b><br><span style="color:var(--text-dim);font-size:12px;">${typeLabel[pt.properties.type]}</span>`)
+        .openOn(map);
+    };
+  } else {
+    nearestBox.style.display = 'none';
+  }
+
+  const expVal = document.getElementById('d-exp-val');
+  const expBar = document.getElementById('d-exp-bar');
+  if (props.exposition===null||props.exposition===undefined){
+    expVal.textContent = 'Hors emprise ICU'; expVal.classList.add('nodata');
+    expBar.style.width = '0%';
+  } else {
+    expVal.classList.remove('nodata');
+    expVal.textContent = (props.exposition*100).toFixed(0)+' / 100 (rang '+props.exposition_brute+'/3)';
+    expBar.style.width = (props.exposition*100).toFixed(0)+'%';
+  }
+
+  ['walk','bike','transit'].forEach((k)=>{
+    const propKey = {walk:'walk_min', bike:'bike_min', transit:'transit_min'}[k];
+    const el = document.getElementById('d-'+k);
+    const m = props[propKey];
+    if (m===null||m===undefined){ el.textContent='non atteint'; el.classList.add('nodata'); }
+    else { el.classList.remove('nodata'); el.textContent = fmtMin(m); }
+  });
+
+  document.getElementById('d-pop').textContent = props.population+' hab. (estimation Filosofi)';
+  const mCur = accessMinutesFor(props, state.mode);
+  const isolated = (mCur===null||mCur===undefined) ? true : mCur > currentThreshold();
+  const dIsole = document.getElementById('d-isole');
+  dIsole.textContent = isolated ? `Oui (> ${currentThreshold()} min${mCur==null?' — non atteint':''})` : `Non (≤ ${currentThreshold()} min)`;
+  dIsole.style.color = isolated ? 'var(--hot)' : 'var(--good)';
+
+  document.getElementById('d-vul-old').textContent = props.pct_65plus.toFixed(0)+' %';
+  document.getElementById('d-vul-pauv').textContent = props.pct_pauvre.toFixed(0)+' %';
+  document.getElementById('d-vul-bati').textContent = props.pct_bati_av70.toFixed(0)+' %';
+
+  const v = valueFor(props);
+  const combineEl = document.getElementById('d-combine');
+  const combineBar = document.getElementById('d-combine-bar');
+  if (v===null||v===undefined){
+    combineEl.textContent = 'Non calculable (donnée manquante)';
+    combineBar.style.width = '0%';
+  } else {
+    combineEl.textContent = (v*100).toFixed(0)+' / 100';
+    combineBar.style.width = (v*100).toFixed(0)+'%';
+    combineBar.style.background = colorFor(quantileColorValue(state.viewMode, state.mode, v), 1);
+  }
+}
+
+// ---------- Data loading ----------
+async function loadData(){
+  const [carreauxResp, pointsResp] = await Promise.all([
+    fetch(DATA_CARREAUX),
+    fetch(DATA_POINTS),
+  ]);
+  if (!carreauxResp.ok) throw new Error(`Échec du chargement de ${DATA_CARREAUX} (HTTP ${carreauxResp.status})`);
+  if (!pointsResp.ok) throw new Error(`Échec du chargement de ${DATA_POINTS} (HTTP ${pointsResp.status})`);
+  const [carreauxData, pointsData] = await Promise.all([carreauxResp.json(), pointsResp.json()]);
+  return {carreauxData, pointsData};
+}
+
+function buildPointsLayer(pointsData){
+  pointsData.features.forEach(f=>{
+    pointsById.set(f.properties.id, f);
+    const [lon, lat] = f.geometry.coordinates;
+    const type = f.properties.type;
+    const marker = L.circleMarker([lat, lon], {
+      renderer: canvasRendererPoints,
+      radius: 3, weight: 1,
+      color: MAP_INK, fillColor: typeColor[type], fillOpacity: 0.95,
+    });
+    const pmr = f.properties.pmr_accessible===true ? ' · PMR accessible' : f.properties.pmr_accessible===false ? ' · PMR non accessible' : '';
+    marker.bindPopup(`<b>${f.properties.name}</b><br><span style="color:var(--text-dim);font-size:12px;">${typeLabel[type]}${pmr}</span>`);
+    marker.addTo(ptLayers[type]);
+  });
+  updatePointLayersVisibility();
+}
+
+// Index spatial des carreaux (grille de "buckets" par bbox), construit une fois au
+// chargement. Nécessaire car pointsPane est un pane à part, empilé AU-DESSUS de
+// carreauxPane (zIndex 390 > 380) pour isoler le mix-blend-mode — dès que des points
+// sont affichés (zoom >= MIN_POINTS_ZOOM), son <canvas> couvre toute la carte et capte
+// nativement tous les clics/mouvements de souris, même là où aucun point n'est
+// dessiné : les gestionnaires layer.on('click'/'mouseover') posés sur les carreaux
+// (canvas séparé, en dessous) ne reçoivent alors plus jamais l'événement — d'où les
+// carreaux devenus non sélectionnables une fois zoomé assez près pour les cliquer
+// confortablement (ce zoom dépasse quasi toujours MIN_POINTS_ZOOM). Quand pointsPane
+// ne touche aucun point à l'endroit cliqué, Leaflet réémet lui-même l'événement comme
+// un clic générique de la carte (map.fire('click', …)) plutôt que de le perdre — on
+// exploite donc ce filet de sécurité en gérant la sélection au niveau de la carte et
+// en retrouvant nous-mêmes le carreau sous le curseur via cet index, plutôt que de
+// dépendre du canvas des carreaux comme cible DOM directe du clic.
+const CELL_INDEX_STEP = 0.01; // ~700m de côté à cette latitude : largement > 200m, donc peu de candidats par case
+let cellIndex = new Map();
+
+function cellBucketKeys(bounds){
+  const keys = [];
+  const x0 = Math.floor(bounds.getWest()/CELL_INDEX_STEP), x1 = Math.floor(bounds.getEast()/CELL_INDEX_STEP);
+  const y0 = Math.floor(bounds.getSouth()/CELL_INDEX_STEP), y1 = Math.floor(bounds.getNorth()/CELL_INDEX_STEP);
+  for (let x=x0; x<=x1; x++) for (let y=y0; y<=y1; y++) keys.push(x+'_'+y);
+  return keys;
+}
+
+function buildCellIndex(){
+  cellIndex = new Map();
+  carreauxLayer.eachLayer(layer=>{
+    cellBucketKeys(layer.getBounds()).forEach(k=>{
+      if (!cellIndex.has(k)) cellIndex.set(k, []);
+      cellIndex.get(k).push(layer);
+    });
+  });
+}
+
+// Ray casting standard (les carreaux Filosofi sont des polygones simples, sans trou).
+function pointInRing(lat, lon, ring){
+  let inside = false;
+  for (let i=0, j=ring.length-1; i<ring.length; j=i++){
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    const intersect = ((yi>lat)!==(yj>lat)) && (lon < (xj-xi)*(lat-yi)/(yj-yi)+xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function findCellAt(latlng){
+  const key = Math.floor(latlng.lng/CELL_INDEX_STEP)+'_'+Math.floor(latlng.lat/CELL_INDEX_STEP);
+  const candidates = cellIndex.get(key);
+  if (!candidates) return null;
+  for (const layer of candidates){
+    if (!layer.getBounds().contains(latlng)) continue;
+    const geom = layer.feature.geometry;
+    const ring = geom.type==='Polygon' ? geom.coordinates[0] : geom.coordinates[0][0];
+    if (pointInRing(latlng.lat, latlng.lng, ring)) return layer;
+  }
+  return null;
+}
+
+let hoveredLayer = null;
+
+function buildCarreauxLayer(carreauxData){
+  carreauxLayer = L.geoJSON(carreauxData, {
+    renderer: canvasRendererCarreaux,
+    style: styleForFeature,
+    onEachFeature: (feature, layer)=>{
+      // Fonctionnent encore nativement au zoom < MIN_POINTS_ZOOM (pointsPane vide,
+      // carreauxPane redevient la cible DOM directe du clic) — conservés en
+      // complément du filet de sécurité map.on('click'/'mousemove') ci-dessous,
+      // pas en remplacement.
+      layer.on('click', ()=>selectCell(feature, layer));
+      layer.on('mouseover', ()=>{ if (layer!==selectedLayer) layer.setStyle({stroke:true, color:MAP_INK, weight:1}); });
+      layer.on('mouseout', ()=>{ if (layer!==selectedLayer) layer.setStyle(styleForFeature(feature)); });
+    }
+  }).addTo(map);
+  buildCellIndex();
+}
+
+map.on('click', (e)=>{
+  const layer = findCellAt(e.latlng);
+  if (layer) selectCell(layer.feature, layer);
+});
+
+map.on('mousemove', (e)=>{
+  const layer = findCellAt(e.latlng);
+  if (layer === hoveredLayer) return;
+  if (hoveredLayer && hoveredLayer !== selectedLayer) hoveredLayer.setStyle(styleForFeature(hoveredLayer.feature));
+  if (layer && layer !== selectedLayer) layer.setStyle({stroke:true, color:MAP_INK, weight:1});
+  hoveredLayer = layer;
+});
+
+async function main(){
+  try {
+    const {carreauxData, pointsData} = await loadData();
+    buildStaticQuantileScales(carreauxData);
+    buildCarreauxLayer(carreauxData);
+    buildPointsLayer(pointsData);
+    repaint();
+    updateStatPanel();
+    document.getElementById('map-loading').style.display = 'none';
+    console.log(`Chargé : ${carreauxData.features.length} carreaux, ${pointsData.features.length} points frais.`);
+  } catch (err){
+    document.getElementById('map-loading').textContent = 'Erreur de chargement des données : ' + err.message;
+    console.error(err);
+  }
+}
+
+// ---------- Controls wiring ----------
+document.querySelectorAll('input[name=viewmode]').forEach(r=>{
+  r.addEventListener('change', e=>{
+    state.viewMode = e.target.value;
+    document.getElementById('mode-panel').style.opacity = (state.viewMode==='acces'||state.viewMode==='combine') ? 1 : 0.4;
+    document.querySelectorAll('#mode-seg button').forEach(b=>b.disabled = !(state.viewMode==='acces'||state.viewMode==='combine'));
+    document.getElementById('weights-panel').style.opacity = state.viewMode==='combine' ? 1 : 0.4;
+    document.querySelectorAll('#weights-panel input').forEach(i=>i.disabled = state.viewMode!=='combine');
+    repaint();
+    if (selectedFeature) selectCell(selectedFeature, selectedLayer);
+  });
+});
+
+document.querySelectorAll('#mode-seg button').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    if (btn.disabled) return;
+    document.querySelectorAll('#mode-seg button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    state.mode = btn.dataset.mode;
+    // Le champ de seuil reflète le seuil propre au mode qu'on vient de sélectionner
+    // (ne touche pas aux seuils mémorisés des deux autres modes).
+    document.getElementById('stat-threshold').value = currentThreshold();
+    repaint();
+    updateStatPanel();
+    if (selectedFeature) selectCell(selectedFeature, selectedLayer);
+  });
+});
+
+document.getElementById('stat-threshold').addEventListener('input', (e)=>{
+  const v = parseInt(e.target.value);
+  state.thresholds[state.mode] = isNaN(v) ? currentThreshold() : Math.max(1, Math.min(60, v));
+  updateStatPanel();
+  if (selectedFeature) selectCell(selectedFeature, selectedLayer);
+});
+
+['exp','acc','vul'].forEach(key=>{
+  const input = document.getElementById('w-'+key);
+  const out = document.getElementById('out-w-'+key);
+  input.addEventListener('input', ()=>{
+    state.weights[key] = parseFloat(input.value);
+    out.textContent = parseFloat(input.value).toFixed(2);
+    repaint();
+    if (selectedFeature) selectCell(selectedFeature, selectedLayer);
+  });
+});
+
+document.querySelectorAll('.pt-toggle').forEach(cb=>{
+  cb.addEventListener('change', updatePointLayersVisibility);
+});
+
+main();
+</script>
+</body>
+</html>
