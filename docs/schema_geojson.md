@@ -29,7 +29,8 @@ Une `FeatureCollection` de polygones, un par carreau INSEE Filosofi 200 m habit�
 
     "vulnerabilite": 0.41,
     "pct_65plus": 19.0,
-    "pct_pauvre": 22.0
+    "pct_pauvre": 22.0,
+    "pct_bati_av70": 34.0
   }
 }
 ```
@@ -44,8 +45,10 @@ Une `FeatureCollection` de polygones, un par carreau INSEE Filosofi 200 m habit�
 | `walk_min` / `bike_min` / `transit_min` | float (minutes) | Temps de trajet réel (r5py) vers le point frais le plus proche, par mode |
 | `nearest_point_id` | string | Référence vers `points_frais.geojson` |
 | `nearest_point_dist_m` | float | Distance à vol d'oiseau vers ce point, en mètres |
-| `vulnerabilite` | float 0–1 | Score composite (Filosofi) — pondération à documenter dans le pipeline |
-| `pct_65plus` / `pct_pauvre` | float (%) | Variables Filosofi brutes, gardées pour affichage direct |
+| `vulnerabilite` | float 0–1 | Score composite — moyenne pondérée à parts égales (1/3 chacun) de `pct_65plus`, `pct_pauvre` et `pct_bati_av70`, chaque composante normalisée min-max sur l'ensemble des carreaux |
+| `pct_65plus` | float (%) | Part de la population âgée de 65 ans et plus (`ind_65_79 + ind_80p`) / `ind` |
+| `pct_pauvre` | float (%) | Part des ménages sous le seuil de pauvreté `men_pauv` / `men` |
+| `pct_bati_av70` | float (%) | Part des logements construits avant 1970 (`log_av45 + log_45_70`) / `men` — proxy de bâti mal isolé thermiquement |
 
 ## 2. `data/processed/points_frais.geojson`
 
@@ -117,7 +120,47 @@ arrondie à l'entier le plus proche ou conservée en float selon le choix de l'�
   les deux sont mappées à une anomalie ΔT ≤ 2 °C mais le rang 0 signale l'absence totale d'ICU.
 - Ce n'est **pas** une température absolue ni une mesure terrain directe.
 
-## 5. Points de vigilance
+## 5. Décalage temporel exposition / accessibilité — scénario retenu
+
+### Situation
+
+| Couche | Horodatage | Justification |
+|---|---|---|
+| Exposition ICU (`exposition`, `icu_date`) | Nuit du 1er juin 2024, 22h30–23h30 | Seul instantané disponible en open data |
+| Accessibilité (`walk_min`, `bike_min`, `transit_min`) | Lundi à 10h00 (date future, GTFS actuel) | Scénario journée de semaine de référence |
+
+### Justification du décalage volontaire
+
+Les temps de trajet sont calculés **en journée** (10h le lundi), et non à 22h30 pour coïncider
+avec l'heure de la mesure ICU. Ce choix est délibéré :
+
+1. **Les points frais sont diurnes.** Parcs, fontaines et lieux climatisés sont fermés ou
+   inaccessibles en pleine nuit. Un trajet calculé à 22h30 en transport en commun serait
+   non-représentatif des horaires de service réels (réseau de nuit très réduit).
+
+2. **La problématique "piège à chaleur" est diurne.** L'ICU nocturne mesure la persistance de
+   la chaleur après le coucher du soleil (la nuit est souvent le moment le plus critique pour les
+   personnes vulnérables, notamment pour dormir), mais la capacité à "s'échapper" vers un point
+   frais s'exerce le jour. La carte croise donc : **quels quartiers souffrent d'un fort ICU la nuit
+   ET, en journée, restent mal desservis en points de fraîcheur ?**
+
+3. **Robustesse du GTFS.** Le GTFS utilisé est celui d'aujourd'hui (pas celui de juin 2024, qui
+   n'est plus disponible). Calculer à 10h sur un lundi est un scénario de référence stable et
+   représentatif des horaires habituels de semaine.
+
+### Formulation recommandée pour l'interface utilisateur
+
+> **À propos des données ·** L'exposition à la chaleur est mesurée la nuit (22h30–23h30, juin 2024),
+> heure à laquelle les îlots de chaleur urbains sont les plus marqués. Les temps de trajet vers un
+> point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, fontaines et lieux
+> climatisés sont accessibles. Cette carte ne représente pas la situation à 22h30 : elle croise un
+> risque nocturne avec une accessibilité diurne pour identifier les quartiers les plus exposés.
+
+Cette formulation (ou une variante) doit apparaître **dans l'interface finale**, visible sans clic
+supplémentaire (pied de page ou tooltip du panneau de mode). Voir `webapp-mockup/index.html` pour
+l'emplacement retenu.
+
+## 6. Points de vigilance
 
 - Un carreau peut ne pas avoir de point frais à moins de X km (zone rurale en périphérie de la
   métropole) : prévoir un cas `nearest_point_id: null` et des temps de trajet `null` plutôt qu'une

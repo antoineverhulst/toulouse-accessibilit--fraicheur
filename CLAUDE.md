@@ -35,6 +35,16 @@ difficile d'échapper à la chaleur.
   effectifs. `exposition_brute` = rang ordinal 0–3 (indice dérivé, pas une température).
   Le pipeline doit rester paramétrable par date/heure (`icu_date`), même s'il n'y a qu'un
   seul scénario disponible pour l'instant.
+- **Décalage temporel volontaire exposition/accessibilité** : La carte ICU est une mesure nocturne
+  (22h30–23h30, juin 2024) — le seul instantané disponible en open data. Les temps de trajet sont
+  calculés pour un **lundi à 10h00** (scénario de référence journée, GTFS Tisséo actuel, pas le
+  GTFS de juin 2024). Ce décalage est **intentionnel** : les points frais (parcs, fontaines, lieux
+  climatisés) n'ont aucun usage réaliste en pleine nuit. L'accessibilité en journée est plus
+  représentative de la capacité réelle d'un habitant à s'y rendre lors d'une vague de chaleur.
+  La carte croise donc un risque de chaleur nocturne (persistance des ICU la nuit = pire moment pour
+  dormir) avec une accessibilité diurne (moment où l'on peut effectivement rejoindre un point frais).
+  Ce choix **doit être expliqué à l'utilisateur final** dans l'interface (note visible près du
+  sélecteur de mode ou en pied de page) pour éviter qu'il lise la carte comme "la situation à 22h30".
 - **QGIS** = étape intermédiaire de calcul/contrôle visuel. Le livrable final est l'application web.
 - **Rôle des poids de l'indice combiné** : exposition / déficit d'accès / vulnérabilité, pondérables
   par l'utilisateur dans l'appli (cf. maquette) — ne pas figer une seule formule côté pipeline, sortir

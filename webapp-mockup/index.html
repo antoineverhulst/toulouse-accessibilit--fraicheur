@@ -203,6 +203,10 @@
         <button data-mode="velo">Vélo</button>
         <button data-mode="tc">Transport commun</button>
       </div>
+      <div class="footnote" style="margin-top:7px;line-height:1.45;">
+        Temps calculés en journée (lundi 10h) —
+        <span title="L'exposition ICU est mesurée la nuit (22h30–23h30), mais les points frais (parcs, fontaines, lieux climatisés) sont diurnes. Les temps de trajet reflètent la capacité réelle à s'y rendre, pas la situation à 22h30." style="cursor:help;border-bottom:1px dotted var(--text-dim);">pourquoi pas à l'heure de la mesure ICU ?</span>
+      </div>
     </div>
 
     <div class="panel" id="weights-panel">
@@ -274,6 +278,12 @@
   <div class="footnote-row">
     <div class="footnote">
       Toutes les valeurs de cette maquette sont générées aléatoirement (avec un léger biais centre-ville / abords de Garonne) pour tester l'interface. Elles seront remplacées par le pipeline réel (grille INSEE 200 m, carte ICU, r5py, Filosofi) à l'étape 3.
+    </div>
+    <div class="footnote" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--text-dim);">
+      <strong style="color:var(--text);">À propos des données ·</strong>
+      L'exposition à la chaleur est issue d'une mesure nocturne (22h30–23h30, juin 2024), heure à laquelle les îlots de chaleur urbains sont les plus marqués.
+      Les temps de trajet vers un point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, fontaines et lieux climatisés sont réellement accessibles.
+      <strong>Cette carte ne représente pas la situation à 22h30</strong> : elle croise un risque nocturne (chaleur persistante, difficile de dormir) avec une accessibilité diurne (capacité à rejoindre un point frais en journée) pour identifier les quartiers les plus exposés.
     </div>
   </div>
 
@@ -426,7 +436,7 @@ function valueFor(cell){
 
 // ---------- Map ----------
 const map = L.map('map', {zoomControl:true, attributionControl:true}).setView(CENTER, 12.6);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_matter/{z}/{x}/{y}{r}.png', {
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
   attribution:'&copy; OpenStreetMap contributors &copy; CARTO',
   subdomains:'abcd', maxZoom:19
 }).addTo(map);
