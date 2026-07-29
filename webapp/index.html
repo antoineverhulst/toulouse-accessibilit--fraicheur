@@ -828,8 +828,11 @@ function buildCarreauxLayer(carreauxData){
       // complément du filet de sécurité map.on('click'/'mousemove') ci-dessous,
       // pas en remplacement.
       layer.on('click', ()=>selectCell(feature, layer));
-      layer.on('mouseover', ()=>{ if (layer!==selectedLayer) layer.setStyle({stroke:true, color:MAP_INK, weight:1}); });
-      layer.on('mouseout', ()=>{ if (layer!==selectedLayer) layer.setStyle(styleForFeature(feature)); });
+      // Même garde qu'en dessous (map.on('mousemove')) et pour la même raison : setStyle()
+      // sur un carreau Canvas redessine tout le canvas, coûteux si déclenché à chaque
+      // carreau traversé pendant un drag actif.
+      layer.on('mouseover', ()=>{ if (layer!==selectedLayer && !map.dragging.moving()) layer.setStyle({stroke:true, color:MAP_INK, weight:1}); });
+      layer.on('mouseout', ()=>{ if (layer!==selectedLayer && !map.dragging.moving()) layer.setStyle(styleForFeature(feature)); });
     }
   }).addTo(map);
   buildCellIndex();
@@ -841,6 +844,16 @@ map.on('click', (e)=>{
 });
 
 map.on('mousemove', (e)=>{
+  // Le renderer Canvas ne sait pas redessiner un seul carreau : setStyle() sur
+  // N'IMPORTE LEQUEL des 27 667 carreaux redessine tout le canvas de la pane (pas
+  // de mise à jour partielle, contrairement à SVG où chaque forme est un noeud DOM
+  // indépendant). Pendant un pan actif, le curseur traverse de nombreux carreaux —
+  // sans ce garde-fou, chaque changement de carreau survolé déclenchait un redraw
+  // complet, mesuré à l'origine de long tasks ~60ms répétées pendant le drag (pas
+  // liées au mix-blend-mode, qui donne le même résultat activé ou non). Le survol
+  // n'a de toute façon pas grand sens pendant un pan : on le désactive le temps du
+  // drag plutôt que de payer ce coût à chaque pixel parcouru.
+  if (map.dragging.moving()) return;
   const layer = findCellAt(e.latlng);
   if (layer === hoveredLayer) return;
   if (hoveredLayer && hoveredLayer !== selectedLayer) hoveredLayer.setStyle(styleForFeature(hoveredLayer.feature));
