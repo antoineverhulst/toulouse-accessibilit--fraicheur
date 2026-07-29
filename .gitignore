@@ -4,6 +4,8 @@ data/processed/*
 !data/raw/.gitkeep
 !data/raw/manifest.json
 !data/processed/.gitkeep
+!data/processed/carreaux.geojson
+!data/processed/points_frais.geojson
 
 # OSM / GTFS bruts
 *.osm.pbf
