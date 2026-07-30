@@ -12,8 +12,11 @@ A) Réconciliation ICU → INSEE (exposition)
    → data/processed/carreaux_base.gpkg
 
 B) Préparation points_frais.geojson
-   Fusionne 3 sources (lieux rafraîchis + fontaines actives + espaces verts) et croise les
-   lieux rafraîchis avec access_erp pour déterminer l'accessibilité PMR.
+   Fusionne 4 sources (lieux rafraîchis + espaces verts ≥ 5000 m² + piscines + lacs des bases
+   de loisirs) et croise les lieux rafraîchis avec access_erp pour déterminer l'accessibilité
+   PMR. Pour les piscines, pmr_accessible vient directement du champ natif accessibilite_psh
+   (plus fiable qu'une jointure spatiale). Les espaces verts et les lacs sont snappés sur le
+   réseau piéton OSM (grands polygones, centroïde souvent hors réseau).
    → data/processed/points_frais.geojson
 """
 
@@ -38,8 +41,9 @@ PROCESSED_DIR = BASE_DIR / "data" / "processed"
 ICU_FILE          = RAW_DIR / "carte_icu.geojson"
 FILOSOFI_FILE     = RAW_DIR / "filosofi_200m.gpkg"
 LIEUX_FILE        = RAW_DIR / "lieux_rafraichis.geojson"
-FONTAINES_FILE    = RAW_DIR / "fontaines.geojson"
 ESPACES_VERTS_FILE = RAW_DIR / "espaces_verts.geojson"
+PISCINES_FILE     = RAW_DIR / "piscines.geojson"
+LACS_FILE         = RAW_DIR / "lacs_bases_loisirs.geojson"
 ACCESS_ERP_FILE   = RAW_DIR / "access_erp.geojson"
 MANIFEST_FILE     = RAW_DIR / "manifest.json"
 
@@ -62,7 +66,13 @@ ICU_RANK = {
 # Distance maximale (mètres) pour la jointure spatiale PMR
 PMR_MAX_DIST_M = 50.0
 
-# Réseau piéton OSM — snap des espaces verts
+# Seuil de superficie (m²) retenu pour les espaces verts candidats "point frais".
+# Validé sur la distribution réelle des surfaces (EPSG:2154) : ~385 entités / 4288
+# au-dessus de ce seuil (9.0%) — cf. docs/schema_geojson.md §2 pour le détail des
+# percentiles et la justification du choix.
+SURFACE_MIN_M2 = 5000.0
+
+# Réseau piéton OSM — snap des grands polygones (espaces verts, lacs)
 OSM_FILE             = RAW_DIR       / "toulouse_metropole.osm.pbf"  # produit par 03
 HIGHWAY_FILTERED_PBF = PROCESSED_DIR / "highway_ways.osm.pbf"
 HIGHWAY_GEOJSON      = PROCESSED_DIR / "highway_ways.geojson"
@@ -133,19 +143,24 @@ def build_pedestrian_network(osm_file: Path) -> gpd.GeoDataFrame:
     return highway_gdf.reset_index(drop=True)
 
 
-def snap_parks_to_network(
-    espaces_2154: gpd.GeoDataFrame,
+def snap_polygons_to_network(
+    polygons_2154: gpd.GeoDataFrame,
     highway_gdf: gpd.GeoDataFrame,
+    label: str = "polygones",
 ) -> gpd.GeoSeries:
     """
-    Pour chaque espace vert, retourne le point de sa frontière le plus proche
+    Pour chaque polygone, retourne le point de sa frontière le plus proche
     d'une voie piétonne OSM (dans MAX_SNAP_DIST_M). Fallback centroïde sinon.
+
+    Générique : utilisé pour tout point frais représenté par un grand polygone
+    (espaces verts, lacs des bases de loisirs) dont le centroïde tombe souvent
+    hors du réseau piéton (ex. milieu d'un plan d'eau).
     """
     sindex = highway_gdf.sindex
     entry_points = []
     n_fallback = 0
 
-    for geom in espaces_2154.geometry:
+    for geom in polygons_2154.geometry:
         boundary = geom.boundary
         candidates_idx = list(sindex.query(geom.buffer(MAX_SNAP_DIST_M)))
 
@@ -154,7 +169,7 @@ def snap_parks_to_network(
             entry_pt, _ = nearest_points(boundary, candidates_union)
         else:
             log.warning(
-                "  Pas de réseau piéton à %d m — fallback centroïde", MAX_SNAP_DIST_M
+                "  [%s] Pas de réseau piéton à %d m — fallback centroïde", label, MAX_SNAP_DIST_M
             )
             entry_pt = geom.centroid
             n_fallback += 1
@@ -163,8 +178,8 @@ def snap_parks_to_network(
 
     n_total = len(entry_points)
     log.info(
-        "[B] snap_parks_to_network : %d points snap, %d fallbacks centroïde (%.1f%%)",
-        n_total - n_fallback, n_fallback,
+        "[B] snap_polygons_to_network (%s) : %d points snap, %d fallbacks centroïde (%.1f%%)",
+        label, n_total - n_fallback, n_fallback,
         100 * n_fallback / n_total if n_total else 0,
     )
     return gpd.GeoSeries(entry_points, crs=CRS_METRIC)
@@ -282,8 +297,9 @@ def reconcile_icu_to_insee() -> gpd.GeoDataFrame:
 
 def prepare_points_frais() -> gpd.GeoDataFrame:
     """
-    Fusionne lieux rafraîchis, fontaines actives et espaces verts en un GeoDataFrame unifié.
-    Croise les lieux rafraîchis avec access_erp pour déterminer pmr_accessible.
+    Fusionne lieux rafraîchis, espaces verts (≥ SURFACE_MIN_M2), piscines et lacs des bases
+    de loisirs en un GeoDataFrame unifié. Croise les lieux rafraîchis avec access_erp pour
+    déterminer pmr_accessible (les piscines utilisent leur champ natif accessibilite_psh).
     """
 
     # ── 1. Lieux rafraîchis ────────────────────────────────────────────────────
@@ -311,51 +327,27 @@ def prepare_points_frais() -> gpd.GeoDataFrame:
         "geometry": lieux_geom,
     }, crs=lieux.crs)
 
-    # ── 2. Fontaines (filtrées EN SERVICE) ─────────────────────────────────────
-    log.info("[B] Chargement fontaines.geojson …")
-    fontaines = gpd.read_file(FONTAINES_FILE)
-    log.info("    %d fontaines totales, colonnes : %s", len(fontaines), list(fontaines.columns))
-
-    # Filtrer les fontaines actives (statut == "Ouverte")
-    # Valeurs observées : "Ouverte" (322), None/NaN (143), "Fermée pour maintenance" (11)
-    # Les fontaines sans statut (None) sont exclues par précaution.
-    if "statut" in fontaines.columns:
-        n_avant = len(fontaines)
-        fontaines = fontaines[fontaines["statut"] == "Ouverte"].copy()
-        log.info(
-            "    Fontaines ouvertes : %d / %d (écartées : %d)",
-            len(fontaines), n_avant, n_avant - len(fontaines),
-        )
-    else:
-        log.warning("    Colonne 'statut' absente — toutes les fontaines conservées.")
-
-    nom_col_fontaines = None
-    for candidate in ["localisation", "nom", "name", "libelle"]:
-        if candidate in fontaines.columns:
-            nom_col_fontaines = candidate
-            break
-
-    # Normaliser MultiPoint → Point (artefact du portail OpenDataSoft)
-    fontaines_geom = fontaines.geometry.centroid
-
-    fontaines_gdf = gpd.GeoDataFrame({
-        "id":   [f"fontaine_{i+1:04d}" for i in range(len(fontaines))],
-        "name": fontaines[nom_col_fontaines].values if nom_col_fontaines else [None] * len(fontaines),
-        "type": "fontaine",
-        "pmr_accessible": None,
-        "geometry": fontaines_geom.values,
-    }, crs=fontaines.crs)
-
-    # ── 3. Espaces verts (centroïdes) ──────────────────────────────────────────
+    # ── 2. Espaces verts (filtrés ≥ SURFACE_MIN_M2, snap au réseau piéton) ─────
     log.info("[B] Chargement espaces_verts.geojson …")
     espaces = gpd.read_file(ESPACES_VERTS_FILE)
-    log.info("    %d espaces verts, colonnes : %s", len(espaces), list(espaces.columns))
+    log.info("    %d espaces verts totaux, colonnes : %s", len(espaces), list(espaces.columns))
+
+    # Filtrage par superficie réelle (EPSG:2154) — écarte les micro-espaces verts
+    # (ronds-points, bandes végétalisées) qui n'ont pas d'usage réaliste comme
+    # repère de fraîcheur. Seuil validé sur la distribution réelle, cf. SURFACE_MIN_M2.
+    espaces_2154_all = espaces.to_crs(CRS_METRIC)
+    mask_surface = espaces_2154_all.geometry.area >= SURFACE_MIN_M2
+    n_avant = len(espaces)
+    espaces = espaces[mask_surface].reset_index(drop=True)
+    espaces_2154 = espaces_2154_all[mask_surface].reset_index(drop=True)
+    log.info(
+        "    Espaces verts ≥ %.0f m² : %d / %d (%.1f%%)",
+        SURFACE_MIN_M2, len(espaces), n_avant, 100 * len(espaces) / n_avant if n_avant else 0,
+    )
 
     # Points d'entrée sur le réseau piéton (frontière du polygone snappée au réseau OSM)
-    # Travailler en Lambert-93, puis reprojeter en WGS84
-    espaces_2154 = espaces.to_crs(CRS_METRIC)
     highway_gdf = build_pedestrian_network(OSM_FILE)
-    entry_pts_2154 = snap_parks_to_network(espaces_2154, highway_gdf)
+    entry_pts_2154 = snap_polygons_to_network(espaces_2154, highway_gdf, label="espaces verts")
     entry_pts_wgs84 = entry_pts_2154.to_crs("EPSG:4326")
 
     nom_col_espaces = None
@@ -372,7 +364,67 @@ def prepare_points_frais() -> gpd.GeoDataFrame:
         "geometry": entry_pts_wgs84.values,
     }, crs="EPSG:4326")
 
-    # ── 4. Croisement PMR (lieux rafraîchis × access_erp) ─────────────────────
+    # ── 3. Piscines ─────────────────────────────────────────────────────────────
+    log.info("[B] Chargement piscines.geojson …")
+    piscines = gpd.read_file(PISCINES_FILE)
+    log.info("    %d piscines, colonnes : %s", len(piscines), list(piscines.columns))
+
+    # Nom : nom_equipement (le bassin précis) en priorité, sinon nom_installation.
+    def pick_piscine_name(row):
+        for col in ("nom_equipement", "nom_installation"):
+            val = row.get(col)
+            if pd.notna(val) and str(val).strip():
+                return val
+        return None
+
+    piscines_names = piscines.apply(pick_piscine_name, axis=1)
+
+    # pmr_accessible : champ natif accessibilite_psh (0/1), utilisé directement —
+    # plus fiable qu'une jointure spatiale avec access-erp-vt pour cette source.
+    piscines_pmr = piscines["accessibilite_psh"].apply(
+        lambda v: bool(int(v)) if pd.notna(v) else None
+    )
+    log.info(
+        "    PMR accessible (accessibilite_psh) : %d oui / %d non / %d null",
+        (piscines_pmr == True).sum(), (piscines_pmr == False).sum(), piscines_pmr.isna().sum(),
+    )
+
+    # Normaliser MultiPoint → Point (artefact du portail OpenDataSoft)
+    piscines_geom = piscines.geometry.centroid
+
+    piscines_gdf = gpd.GeoDataFrame({
+        "id":   [f"piscine_{i+1:04d}" for i in range(len(piscines))],
+        "name": piscines_names.values,
+        "type": "piscine",
+        "pmr_accessible": piscines_pmr.values,
+        "geometry": piscines_geom.values,
+    }, crs=piscines.crs)
+
+    # ── 4. Lacs des bases de loisirs (toutes conservées, snap au réseau piéton) ─
+    log.info("[B] Chargement lacs_bases_loisirs.geojson …")
+    lacs = gpd.read_file(LACS_FILE)
+    log.info("    %d lacs, colonnes : %s", len(lacs), list(lacs.columns))
+    log.info(
+        "    Surface native (champ 'surface') : %.0f m² au total — pas de recalcul.",
+        lacs["surface"].sum(),
+    )
+
+    lacs_2154 = lacs.to_crs(CRS_METRIC)
+    entry_pts_lacs_2154 = snap_polygons_to_network(lacs_2154, highway_gdf, label="lacs")
+    entry_pts_lacs_wgs84 = entry_pts_lacs_2154.to_crs("EPSG:4326")
+
+    # Normalisation de la casse du nom (ex. "la ramée" / "La Ramée" → "La Ramée")
+    lacs_names = lacs["id"].astype(str).str.title()
+
+    lacs_gdf = gpd.GeoDataFrame({
+        "id":   [f"lac_{i+1:04d}" for i in range(len(lacs))],
+        "name": lacs_names.values,
+        "type": "lac",
+        "pmr_accessible": None,  # pas de notion pertinente pour un plan d'eau en plein air
+        "geometry": entry_pts_lacs_wgs84.values,
+    }, crs="EPSG:4326")
+
+    # ── 5. Croisement PMR (lieux rafraîchis × access_erp) ─────────────────────
     log.info("[B] Chargement access_erp.geojson …")
     erp = gpd.read_file(ACCESS_ERP_FILE)
     log.info("    %d ERP, colonnes : %s", len(erp), list(erp.columns))
@@ -429,15 +481,16 @@ def prepare_points_frais() -> gpd.GeoDataFrame:
             n_pmr_ok, n_pmr_non, n_pmr_null, int(PMR_MAX_DIST_M),
         )
 
-    # ── 5. Fusion et export ────────────────────────────────────────────────────
-    log.info("[B] Fusion des 3 sources …")
+    # ── 6. Fusion et export ────────────────────────────────────────────────────
+    log.info("[B] Fusion des 4 sources …")
     # S'assurer que tous les GeoDataFrames sont en WGS84 avant concaténation
     lieux_gdf    = lieux_gdf.to_crs("EPSG:4326")
-    fontaines_gdf = fontaines_gdf.to_crs("EPSG:4326")
     espaces_gdf  = espaces_gdf.to_crs("EPSG:4326")
+    piscines_gdf = piscines_gdf.to_crs("EPSG:4326")
+    lacs_gdf     = lacs_gdf.to_crs("EPSG:4326")
 
     points_frais = pd.concat(
-        [lieux_gdf, fontaines_gdf, espaces_gdf],
+        [lieux_gdf, espaces_gdf, piscines_gdf, lacs_gdf],
         ignore_index=True,
     )
     points_frais = gpd.GeoDataFrame(points_frais, crs="EPSG:4326")
@@ -477,6 +530,11 @@ def main() -> None:
     # ── Partie B : points frais ────────────────────────────────────────────────
     log.info("=== Partie B : Préparation points_frais.geojson ===")
     points_frais = prepare_points_frais()
+
+    # pmr_accessible : caster en dtype pandas "boolean" (nullable) avant l'écriture.
+    # Un dtype object mêlant bool Python et None est sérialisé par le driver GeoJSON
+    # en chaînes "True"/"False" au lieu de vrais booléens JSON — cast explicite requis.
+    points_frais["pmr_accessible"] = points_frais["pmr_accessible"].astype("boolean")
 
     log.info("[B] Sauvegarde → %s", POINTS_FRAIS_FILE)
     points_frais.to_file(POINTS_FRAIS_FILE, driver="GeoJSON")

@@ -226,7 +226,7 @@
       </div>
       <div class="footnote" style="margin-top:7px;line-height:1.45;">
         Temps calculés en journée (lundi 10h) —
-        <span title="L'exposition ICU est mesurée la nuit (22h30–23h30), mais les points frais (parcs, fontaines, lieux climatisés) sont diurnes. Les temps de trajet reflètent la capacité réelle à s'y rendre, pas la situation à 22h30." style="cursor:help;border-bottom:1px dotted var(--text-dim);">pourquoi pas à l'heure de la mesure ICU ?</span>
+        <span title="L'exposition ICU est mesurée la nuit (22h30–23h30), mais les points frais (parcs, piscines, lacs, lieux climatisés) sont diurnes. Les temps de trajet reflètent la capacité réelle à s'y rendre, pas la situation à 22h30." style="cursor:help;border-bottom:1px dotted var(--text-dim);">pourquoi pas à l'heure de la mesure ICU ?</span>
       </div>
     </div>
 
@@ -249,10 +249,11 @@
 
     <div class="panel">
       <h2>Repères de fraîcheur</h2>
-      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="fontaine" checked> <span class="swatch" style="background:#3E93B8;"></span> Fontaines à boire</label>
       <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="vert" checked> <span class="swatch" style="background:#4FA87E;"></span> Espaces verts</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="piscine" checked> <span class="swatch" style="background:#3E93B8;"></span> Piscines</label>
+      <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="lac" checked> <span class="swatch" style="background:#1F5C73;"></span> Lacs</label>
       <label class="layer-toggle"><input type="checkbox" class="pt-toggle" data-type="climatise" checked> <span class="swatch" style="background:#C86B4F;"></span> Lieux climatisés (ERP)</label>
-      <div class="footnote">Visibles à partir du zoom quartier (≥ niveau 13) — en vue d'ensemble de la métropole, 4 665 points ne seraient pas lisibles individuellement.</div>
+      <div class="footnote">Visibles à partir du zoom quartier (≥ niveau 13) — en vue d'ensemble de la métropole, 478 points ne seraient pas lisibles individuellement.</div>
     </div>
 
   </div>
@@ -311,7 +312,7 @@
     <div class="footnote" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--text-dim);">
       <strong style="color:var(--text);">À propos des données ·</strong>
       L'exposition à la chaleur est issue d'une mesure nocturne (22h30–23h30, juin 2024), heure à laquelle les îlots de chaleur urbains sont les plus marqués.
-      Les temps de trajet vers un point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, fontaines et lieux climatisés sont réellement accessibles.
+      Les temps de trajet vers un point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, piscines, lacs et lieux climatisés sont réellement accessibles.
       <strong>Cette carte ne représente pas la situation à 22h30</strong> : elle croise un risque nocturne (chaleur persistante, difficile de dormir) avec une accessibilité diurne (capacité à rejoindre un point frais en journée) pour identifier les quartiers les plus exposés.
     </div>
   </div>
@@ -547,7 +548,7 @@ if ('ResizeObserver' in window){
 // mix-blend-mode appliqué au pane des carreaux (pour laisser transparaître le
 // fond de carte) ne doit pas déteindre sur les points frais, qui doivent rester
 // lisibles avec leurs couleurs pleines. Chaque pane reste un seul <canvas> (pas
-// un élément par carreau/point), donc les 27 667 polygones et les 4 665 points
+// un élément par carreau/point), donc les 27 667 polygones et les 478 points
 // restent chacun peu coûteux à redessiner au zoom/pan.
 map.createPane('carreauxPane');
 map.getPane('carreauxPane').style.zIndex = 380; // sous overlayPane (400) : le
@@ -561,11 +562,11 @@ const canvasRendererPoints = L.canvas({padding: 0.5, pane: 'pointsPane'});
 
 let carreauxLayer = null;
 let pointsById = new Map();
-const typeColor = {fontaine:'#3E93B8', vert:'#4FA87E', climatise:'#C86B4F'};
-const typeLabel = {fontaine:'Fontaine à boire', vert:'Espace vert', climatise:'Lieu climatisé (ERP)'};
-const ptLayers = {fontaine:L.layerGroup(), vert:L.layerGroup(), climatise:L.layerGroup()};
+const typeColor = {vert:'#4FA87E', piscine:'#3E93B8', lac:'#1F5C73', climatise:'#C86B4F'};
+const typeLabel = {vert:'Espace vert', piscine:'Piscine', lac:'Lac', climatise:'Lieu climatisé (ERP)'};
+const ptLayers = {vert:L.layerGroup(), piscine:L.layerGroup(), lac:L.layerGroup(), climatise:L.layerGroup()};
 
-// En vue d'ensemble de la métropole, 4 665 points illisibles individuellement ne
+// En vue d'ensemble de la métropole, 478 points illisibles individuellement ne
 // font qu'encombrer la carte — on ne les affiche qu'à partir d'un zoom "quartier".
 const MIN_POINTS_ZOOM = 13;
 

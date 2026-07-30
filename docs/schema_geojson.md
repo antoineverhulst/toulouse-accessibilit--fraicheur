@@ -67,8 +67,25 @@ Une `FeatureCollection` de points, fusionnant les 3 sources V1.
 }
 ```
 
-`type` ∈ `{"fontaine", "vert", "climatise"}`. `pmr_accessible` vient du croisement avec
-`access-erp-vt` (peut être `null` si l'établissement n'y figure pas, par ex. les fontaines).
+`type` ∈ `{"vert", "climatise", "piscine", "lac"}`.
+
+`pmr_accessible` a une source différente selon `type` :
+- `climatise` : croisement spatial avec `access-erp-vt` (le plus proche ERP à moins de 50 m) —
+  peut être `null` si aucun ERP à cette distance.
+- `piscine` : champ natif `accessibilite_psh` du dataset `piscines`, casté en booléen —
+  pas de jointure avec `access-erp-vt` pour cette source (le champ natif est plus fiable).
+- `vert`, `lac` : toujours `null` — pas de notion d'accessibilité PMR pertinente pour un
+  espace vert ou un plan d'eau en plein air dans les sources disponibles.
+
+### Catalogue "points frais" — décisions de filtrage
+
+| Source | Filtrage retenu | Justification |
+|---|---|---|
+| `vagues-de-chaleur-lieux-rafraichis` | Aucun (tous conservés) | Dataset déjà qualifié (lieux officiellement désignés rafraîchis) |
+| `espaces-verts` | Superficie réelle ≥ 5 000 m² (EPSG:2154) | Sur 4 288 entités, la distribution est très concentrée vers le bas (43% < 200 m², médiane 297 m²) — la majorité sont des ronds-points ou bandes végétalisées sans usage réaliste comme repère de fraîcheur. Le seuil de 5 000 m² retient ~385 entités (9.0% du total), un ordre de grandeur cohérent avec des parcs et jardins de taille significative. Calcul validé sur la distribution réelle (percentiles p90=4 417 m², p95=8 712 m²) plutôt que fixé arbitrairement. |
+| `piscines` | Aucun (22 conservées) | Le dataset ne contient aucun champ de saison d'ouverture ni d'indication fiable intérieur/extérieur (seulement 4/22 libellés texte libres le mentionnent). Filtrer serait arbitraire ; à l'inverse, garder toutes les piscines reste cohérent avec le cas d'usage (vague de chaleur = saison estivale), période où la quasi-totalité des piscines toulousaines — y compris les bassins extérieurs — sont ouvertes. |
+| `lacs-des-bases-de-loisirs` | Aucun (16 conservés) | Petit nombre d'entités, toutes correspondant à des plans d'eau de loisirs réels (Sesquières, La Ramée, Quinze Sols, Pinot) ; le champ `surface` natif du dataset est conservé tel quel, pas de seuil appliqué. |
+| `fontaines-a-boire` | **Retiré du catalogue** | Ne fait plus partie du catalogue "points frais" (V1 → V2, cf. `CLAUDE.md`). |
 
 ## 3. Correspondance avec la maquette d'interface (`webapp-mockup/`)
 
@@ -134,7 +151,7 @@ arrondie à l'entier le plus proche ou conservée en float selon le choix de l'�
 Les temps de trajet sont calculés **en journée** (10h le lundi), et non à 22h30 pour coïncider
 avec l'heure de la mesure ICU. Ce choix est délibéré :
 
-1. **Les points frais sont diurnes.** Parcs, fontaines et lieux climatisés sont fermés ou
+1. **Les points frais sont diurnes.** Parcs, piscines, lacs et lieux climatisés sont fermés ou
    inaccessibles en pleine nuit. Un trajet calculé à 22h30 en transport en commun serait
    non-représentatif des horaires de service réels (réseau de nuit très réduit).
 
@@ -152,8 +169,8 @@ avec l'heure de la mesure ICU. Ce choix est délibéré :
 
 > **À propos des données ·** L'exposition à la chaleur est mesurée la nuit (22h30–23h30, juin 2024),
 > heure à laquelle les îlots de chaleur urbains sont les plus marqués. Les temps de trajet vers un
-> point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, fontaines et lieux
-> climatisés sont accessibles. Cette carte ne représente pas la situation à 22h30 : elle croise un
+> point frais sont calculés en journée (lundi 10h), car c'est le moment où parcs, piscines, lacs et
+> lieux climatisés sont accessibles. Cette carte ne représente pas la situation à 22h30 : elle croise un
 > risque nocturne avec une accessibilité diurne pour identifier les quartiers les plus exposés.
 
 Cette formulation (ou une variante) doit apparaître **dans l'interface finale**, visible sans clic

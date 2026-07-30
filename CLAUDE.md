@@ -23,8 +23,13 @@ difficile d'échapper à la chaleur.
 ## Décisions verrouillées (ne pas remettre en question sans demander confirmation)
 
 - **Grille de référence** : carreaux INSEE Filosofi 200 m (pas la grille ICU 150 m native).
-- **Catalogue "points frais" V1** : `vagues-de-chaleur-lieux-rafraichis` + `fontaines-a-boire` +
-  `espaces-verts`. Ombrières et cours Oasis reportées à une V2 (pas de dataset ouvert).
+- **Catalogue "points frais" V2** : `vagues-de-chaleur-lieux-rafraichis` (toutes) +
+  `espaces-verts` (superficie réelle ≥ 5 000 m² en EPSG:2154, ~385 des 4 288 entités) +
+  `piscines` (22, toutes conservées) + `lacs-des-bases-de-loisirs` (16, toutes conservées).
+  `fontaines-a-boire` a été retirée du catalogue (présente en V1). Justification détaillée du
+  seuil de superficie et du choix de tout garder pour piscines/lacs (pas de champ de saison
+  exploitable, mais cohérent avec le cas d'usage estival) dans `docs/schema_geojson.md §2`.
+  Ombrières et cours Oasis reportées à une V3 (pas de dataset ouvert).
 - **Mobilité** : temps de trajet **réel**, calculé avec **r5py** sur 3 modes (marche, vélo, marche +
   transport en commun via le GTFS Tisséo). Pas de simple distance à vol d'oiseau en dehors du champ
   `nearest_point_dist_m` qui sert de complément informatif.
@@ -38,8 +43,8 @@ difficile d'échapper à la chaleur.
 - **Décalage temporel volontaire exposition/accessibilité** : La carte ICU est une mesure nocturne
   (22h30–23h30, juin 2024) — le seul instantané disponible en open data. Les temps de trajet sont
   calculés pour un **lundi à 10h00** (scénario de référence journée, GTFS Tisséo actuel, pas le
-  GTFS de juin 2024). Ce décalage est **intentionnel** : les points frais (parcs, fontaines, lieux
-  climatisés) n'ont aucun usage réaliste en pleine nuit. L'accessibilité en journée est plus
+  GTFS de juin 2024). Ce décalage est **intentionnel** : les points frais (parcs, piscines, lacs,
+  lieux climatisés) n'ont aucun usage réaliste en pleine nuit. L'accessibilité en journée est plus
   représentative de la capacité réelle d'un habitant à s'y rendre lors d'une vague de chaleur.
   La carte croise donc un risque de chaleur nocturne (persistance des ICU la nuit = pire moment pour
   dormir) avec une accessibilité diurne (moment où l'on peut effectivement rejoindre un point frais).

@@ -3,8 +3,9 @@ Tâche A1 — Ingestion des jeux de données ouverts.
 
 Télécharge et sauvegarde bruts (dans data/raw/) les jeux de données suivants :
 - vagues-de-chaleur-lieux-rafraichis  (data.toulouse-metropole.fr)
-- fontaines-a-boire                  (data.toulouse-metropole.fr)
 - espaces-verts                      (data.toulouse-metropole.fr)
+- piscines                           (data.toulouse-metropole.fr)
+- lacs-des-bases-de-loisirs           (data.toulouse-metropole.fr)
 - access-erp-vt                      (data.toulouse-metropole.fr)
 - réseau cyclable : vérifier d'abord si "aménagements-cyclables" existe (remplace
   reseau-cyclable-et-vert, déprécié en sept. 2026) ; sinon se rabattre sur l'ancien.
@@ -49,8 +50,9 @@ ICU_DATE = "2024-06-01T22:30:00+02:00"
 # Datasets téléchargés via l'export GeoJSON standard OpenDataSoft
 DATASETS_GEOJSON = [
     ("vagues-de-chaleur-lieux-rafraichis", "lieux_rafraichis.geojson"),
-    ("fontaines-a-boire",                  "fontaines.geojson"),
     ("espaces-verts",                      "espaces_verts.geojson"),
+    ("piscines",                           "piscines.geojson"),
+    ("lacs-des-bases-de-loisirs",          "lacs_bases_loisirs.geojson"),
     ("access-erp-vt",                      "access_erp.geojson"),
     ("carte-icu",                          "carte_icu.geojson"),
 ]

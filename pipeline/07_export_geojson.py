@@ -212,6 +212,12 @@ def main() -> None:
     # ── Sélection des colonnes du schéma ──────────────────────────────────────
     out_points = points[POINTS_FRAIS_PROPS + ["geometry"]].copy()
 
+    # pmr_accessible : le driver GeoJSON relit un champ booléen comme float64
+    # (1.0 / 0.0 / NaN) — recaster en dtype pandas "boolean" (nullable) avant la
+    # ré-écriture finale, sinon le JSON produit contiendrait 1.0/0.0/null au lieu
+    # de true/false/null (et casserait les comparaisons `=== true` côté JS).
+    out_points["pmr_accessible"] = out_points["pmr_accessible"].astype("boolean")
+
     # ── Reprojection WGS84 ────────────────────────────────────────────────────
     if str(out_points.crs) != CRS_OUT:
         log.info("  Reprojection %s → %s …", out_points.crs, CRS_OUT)
