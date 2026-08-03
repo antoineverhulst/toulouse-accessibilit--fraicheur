@@ -631,21 +631,90 @@ let selectedLayer = null;
 let selectedFeature = null;
 const highlightLayer = L.layerGroup().addTo(map);
 
+// ---------- Tracés détaillés (chargement à la demande, un fichier par carreau) ----------
+// data/processed/itineraries/{cell_id}.geojson (généré par pipeline/09_split_itineraries_by_cell.py)
+// n'est PAS chargé au démarrage (132 Mo non simplifiés / ~20 Mo même simplifiés pour
+// l'ensemble des carreaux) — seul le tracé du carreau sélectionné est récupéré, au clic.
+const ITINERARIES_DIR = '../data/processed/itineraries/';
+// cell_id -> FeatureCollection (succès) | null (fichier absent ou erreur réseau/JSON) |
+// Promise (fetch en cours) — le cache retient aussi les échecs pour ne pas re-fetcher
+// en boucle un carreau hors de portée à chaque resélection.
+const itineraryCache = new Map();
+const MODE_TRACE_KEY = {marche:'walk', velo:'bike', tc:'transit'};
+
+function loadItinerary(cellId){
+  if (itineraryCache.has(cellId)) return Promise.resolve(itineraryCache.get(cellId));
+  const promise = fetch(`${ITINERARIES_DIR}${cellId}.geojson`)
+    .then(resp => resp.ok ? resp.json() : null)
+    .catch(() => null)
+    .then(data => { itineraryCache.set(cellId, data); return data; });
+  itineraryCache.set(cellId, promise); // évite un double fetch si resélectionné pendant le chargement
+  return promise;
+}
+
+function traceFeatureFor(itineraryData, mode){
+  if (!itineraryData || !itineraryData.features) return null;
+  const key = MODE_TRACE_KEY[mode];
+  return itineraryData.features.find(f => f.properties.mode === key) || null;
+}
+
+// GeoJSON [lon,lat] -> Leaflet [lat,lon]. L.polyline accepte aussi un tableau de
+// tableaux de latlngs (MultiLineString) pour tracer plusieurs segments disjoints.
+function geojsonLineToLatLngs(geometry){
+  if (geometry.type === 'LineString') return geometry.coordinates.map(([lon,lat]) => [lat, lon]);
+  return geometry.coordinates.map(line => line.map(([lon,lat]) => [lat, lon]));
+}
+
+function drawFallbackLine(clat, clon, plat, plon){
+  L.polyline([[clat, clon], [plat, plon]], {
+    color:MAP_INK, weight:2, dashArray:'2,7', opacity:0.85
+  }).addTo(highlightLayer);
+}
+
+// Substitut marche (TC dont le meilleur itinéraire est en fait une marche pure) : trait
+// plus fin, pointillés serrés, plus transparent — visuellement distinct d'un vrai tracé
+// TC (plein) sans avoir besoin de lire "source: walk_substitute" dans un texte.
+function drawRealTrace(feature){
+  const isSubstitute = feature.properties.source === 'walk_substitute';
+  L.polyline(geojsonLineToLatLngs(feature.geometry), {
+    color: MAP_INK,
+    weight: isSubstitute ? 2 : 3,
+    opacity: isSubstitute ? 0.55 : 0.85,
+    dashArray: isSubstitute ? '1,6' : null,
+  }).addTo(highlightLayer);
+}
+
 function refreshHighlight(props){
   highlightLayer.clearLayers();
   const pt = pointsById.get(nearestPointIdFor(props, state.mode));
   if (!pt) return;
   const [plon, plat] = pt.geometry.coordinates;
   const [clon, clat] = turfCentroidApprox(selectedFeature.geometry);
-  L.polyline([[clat, clon], [plat, plon]], {
-    color:MAP_INK, weight:2, dashArray:'2,7', opacity:0.85
-  }).addTo(highlightLayer);
+
+  const cellId = props.cell_id;
+  const cached = itineraryCache.get(cellId); // undefined si jamais demandé
+  const isPending = cached instanceof Promise;
+  const feat = (cached && !isPending) ? traceFeatureFor(cached, state.mode) : null;
+  if (feat) drawRealTrace(feat);
+  else drawFallbackLine(clat, clon, plat, plon); // repli : fetch pas encore résolu, échec, ou pas de feature pour ce mode
+
   const icon = L.divIcon({
     className:'',
     html:`<div class="hl-marker" style="color:${typeColor[pt.properties.type]};"><div class="ring"></div><div class="core" style="background:${typeColor[pt.properties.type]};"></div></div>`,
     iconSize:[22,22], iconAnchor:[11,11]
   });
   L.marker([plat, plon], {icon, zIndexOffset:1000, interactive:false}).addTo(highlightLayer);
+
+  // Charge (une seule fois par carreau, mis en cache) puis redessine avec le vrai tracé
+  // — mais seulement si ce carreau est toujours celui sélectionné au moment où le fetch
+  // aboutit (garde contre une resélection rapide pendant que la requête est en vol).
+  if (cached === undefined){
+    loadItinerary(cellId).then(() => {
+      if (selectedFeature && selectedFeature.properties.cell_id === cellId){
+        refreshHighlight(selectedFeature.properties);
+      }
+    });
+  }
 }
 
 // Centroïde approximatif (moyenne des sommets de l'anneau extérieur) — suffisant
