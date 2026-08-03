@@ -9,7 +9,16 @@ Intrants :
 
 Sorties :
 - data/processed/travel_times.parquet     (cell_id, walk_min, bike_min, transit_min,
-                                           nearest_point_id, nearest_point_dist_m)
+                                           nearest_point_id_walk, nearest_point_id_bike,
+                                           nearest_point_id_transit, nearest_point_dist_m)
+
+Note sur nearest_point_id_* : c'est le point frais qui réalise effectivement le temps
+minimal stocké pour CE mode (argmin sur la matrice de trajet), pas le point le plus
+proche à vol d'oiseau — celui-ci peut différer d'un mode à l'autre (le réseau de bus ne
+suit pas la proximité géométrique) et même différer du point le plus proche au sens
+métrique. nearest_point_dist_m reste une info complémentaire indépendante du mode
+(distance au point géométriquement le plus proche), pas la distance au point référencé
+par nearest_point_id_*.
 
 Stratégie mémoire : les matrices origines × destinations (~27k × 4.7k = ~129M paires)
 sont calculées par lots de BATCH_SIZE origines pour éviter les pics mémoire.
@@ -53,10 +62,17 @@ CARREAUX_FILE    = PROC_DIR / "carreaux_base.gpkg"
 POINTS_FRAIS_FILE = PROC_DIR / "points_frais.geojson"
 OUTPUT_FILE      = PROC_DIR / "travel_times.parquet"
 
-# Taille de lot d'origines (contrôle mémoire : 1 000 × 4 665 ≈ 4,7 M paires par lot)
+# Taille de lot d'origines (contrôle mémoire : 1 000 × 478 ≈ 0,5 M paires par lot)
 BATCH_SIZE = 1000
 
-# Temps de trajet maximum par mode (paires dépassant ces limites → NaN)
+# Temps de trajet maximum par mode, transmis à r5py.TravelTimeMatrix (max_time).
+# ATTENTION : ce n'est PAS un filtre strict côté résultat — R5 borne surtout l'effort
+# de recherche, pas la durée reportée. En pratique, des paires dépassant légèrement
+# ces limites peuvent quand même ressortir avec une valeur (constaté sur les données
+# de prod : jusqu'à 85 carreaux avec walk_min > 60, jusqu'à 70 min ; 40 avec
+# bike_min > 30, jusqu'à 32 min). Sans effet pratique sur l'appli (ces carreaux
+# dépassent de toute façon largement le seuil "isolé" par défaut de 15 min), mais à
+# ne pas prendre pour un vrai plafond garanti si ces valeurs sont réutilisées ailleurs.
 MAX_WALK_MIN    = 60
 MAX_BIKE_MIN    = 30
 MAX_TRANSIT_MIN = 90
@@ -106,18 +122,23 @@ def next_monday_16h() -> datetime:
     return datetime(today.year, today.month, today.day, 16, 0, 0) + timedelta(days=days_ahead)
 
 
-def compute_min_times(
+def compute_min_times_and_dest(
     network,
     origins_batch: gpd.GeoDataFrame,
     destinations: gpd.GeoDataFrame,
     modes: list,
     max_min: int,
     departure: datetime,
-) -> pd.Series:
+) -> tuple[pd.Series, pd.Series]:
     """
-    Calcule la matrice de temps de trajet pour un lot d'origines et retourne
-    le temps minimum vers n'importe quelle destination, indexé par from_id (= cell_id).
-    Les paires inatteignables ou dépassant max_min sont NaN.
+    Calcule la matrice de temps de trajet pour un lot d'origines et retourne, indexés
+    par from_id (= cell_id) :
+    - le temps minimum vers n'importe quelle destination (Series float, minutes)
+    - l'id de la destination qui réalise ce minimum (Series str) — l'argmin, pas le
+      point le plus proche à vol d'oiseau.
+    Les paires inatteignables sont NaN/None. max_min borne l'effort de recherche de r5py
+    mais n'est PAS un filtre garanti sur le résultat — voir l'avertissement sur
+    MAX_WALK_MIN/MAX_BIKE_MIN/MAX_TRANSIT_MIN plus haut dans ce fichier.
     """
     import r5py  # importé après JAVA_HOME pour éviter les problèmes JPype
 
@@ -129,7 +150,17 @@ def compute_min_times(
         transport_modes=modes,
         max_time=timedelta(minutes=max_min),
     )
-    return ttm.groupby("from_id")["travel_time"].min()
+    # idxmin() lève une ValueError sur un groupe entièrement NaN (origine inatteignable
+    # vers TOUTES les destinations) — on écarte donc les paires NaN avant de grouper.
+    # Les cell_id absents du résultat deviennent NaN par alignement d'index lors de
+    # l'assemblage final (result["walk_min"] = pd.concat(...)), pas besoin de réindexer ici.
+    valid = ttm.dropna(subset=["travel_time"])
+    if len(valid) == 0:
+        empty = pd.Series(dtype=float)
+        return empty, empty.astype(object)
+    idx_min = valid.groupby("from_id")["travel_time"].idxmin()
+    best = valid.loc[idx_min].set_index("from_id")
+    return best["travel_time"], best["to_id"]
 
 
 # ── Main ───────────────────────────────────────────────────────────────────────
@@ -173,22 +204,25 @@ def main() -> None:
     destinations = points_frais.to_crs("EPSG:4326")
     log.info("  %d destinations (%s)", len(destinations), destinations["id"].str.split("_").str[0].value_counts().to_dict())
 
-    # ── Crow-flies : point frais le plus proche à vol d'oiseau ────────────────
-    log.info("Calcul du point frais le plus proche (vol d'oiseau, EPSG:2154) …")
-    dest_2154 = points_frais.to_crs("EPSG:2154").rename(columns={"id": "nearest_point_id"})
+    # ── Crow-flies : distance au point frais le plus proche (info complémentaire) ──
+    # Indépendant du mode et de nearest_point_id_* (qui référencent le point réalisant
+    # effectivement le temps minimal par mode, pas forcément le plus proche au sens
+    # métrique). Seule la distance est conservée en sortie, pas l'id de ce point.
+    log.info("Calcul de la distance au point frais le plus proche (vol d'oiseau, EPSG:2154) …")
+    dest_2154 = points_frais.to_crs("EPSG:2154").rename(columns={"id": "_crow_flies_point_id"})
 
     nearest = gpd.sjoin_nearest(
         centroids_2154,
-        dest_2154[["nearest_point_id", "geometry"]],
+        dest_2154[["_crow_flies_point_id", "geometry"]],
         how="left",
         distance_col="nearest_point_dist_m",
     ).drop_duplicates(subset="cell_id", keep="first")
 
-    crow_flies = nearest.set_index("cell_id")[["nearest_point_id", "nearest_point_dist_m"]]
+    crow_flies_dist = nearest.set_index("cell_id")[["nearest_point_dist_m"]]
     log.info(
         "  Distance à vol d'oiseau — médiane : %.0f m / max : %.0f m",
-        crow_flies["nearest_point_dist_m"].median(),
-        crow_flies["nearest_point_dist_m"].max(),
+        crow_flies_dist["nearest_point_dist_m"].median(),
+        crow_flies_dist["nearest_point_dist_m"].max(),
     )
 
     # ── Construction du réseau de transport ───────────────────────────────────
@@ -215,9 +249,12 @@ def main() -> None:
         n, len(destinations), n_batches,
     )
 
-    all_walk:    list[pd.Series] = []
-    all_bike:    list[pd.Series] = []
-    all_transit: list[pd.Series] = []
+    all_walk:         list[pd.Series] = []
+    all_bike:         list[pd.Series] = []
+    all_transit:      list[pd.Series] = []
+    all_walk_dest:    list[pd.Series] = []
+    all_bike_dest:    list[pd.Series] = []
+    all_transit_dest: list[pd.Series] = []
 
     modes_walk    = [r5py.TransportMode.WALK]
     modes_bike    = [r5py.TransportMode.BICYCLE]
@@ -237,31 +274,40 @@ def main() -> None:
             all_walk.append(cp["walk_min"])
             all_bike.append(cp["bike_min"])
             all_transit.append(cp["transit_min"])
+            all_walk_dest.append(cp["walk_dest_id"])
+            all_bike_dest.append(cp["bike_dest_id"])
+            all_transit_dest.append(cp["transit_dest_id"])
             continue
 
         log.info("  Lot %d/%d (origines %d–%d) …", batch_idx + 1, n_batches, i, end)
 
         log.info("    WALK (max %d min) …", MAX_WALK_MIN)
-        walk_s = compute_min_times(network, batch, destinations, modes_walk, MAX_WALK_MIN, departure)
+        walk_s, walk_dest_s = compute_min_times_and_dest(network, batch, destinations, modes_walk, MAX_WALK_MIN, departure)
 
         log.info("    BICYCLE (max %d min) …", MAX_BIKE_MIN)
-        bike_s = compute_min_times(network, batch, destinations, modes_bike, MAX_BIKE_MIN, departure)
+        bike_s, bike_dest_s = compute_min_times_and_dest(network, batch, destinations, modes_bike, MAX_BIKE_MIN, departure)
 
         log.info("    WALK+TRANSIT (max %d min) …", MAX_TRANSIT_MIN)
-        transit_s = compute_min_times(network, batch, destinations, modes_transit, MAX_TRANSIT_MIN, departure)
+        transit_s, transit_dest_s = compute_min_times_and_dest(network, batch, destinations, modes_transit, MAX_TRANSIT_MIN, departure)
 
-        # Sauvegarder le checkpoint
-        cp_df = pd.DataFrame({
-            "from_id":     walk_s.index,
-            "walk_min":    walk_s.values,
-            "bike_min":    bike_s.values,
-            "transit_min": transit_s.values,
-        })
+        # Sauvegarder le checkpoint (temps + destination argmin par mode)
+        cp_df = pd.DataFrame({"from_id": batch["id"].values}).set_index("from_id")
+        cp_df["walk_min"]        = walk_s
+        cp_df["bike_min"]        = bike_s
+        cp_df["transit_min"]     = transit_s
+        cp_df["walk_dest_id"]    = walk_dest_s
+        cp_df["bike_dest_id"]    = bike_dest_s
+        cp_df["transit_dest_id"] = transit_dest_s
+        cp_df = cp_df.reset_index()
         cp_df.to_parquet(ckpt, index=False)
 
-        all_walk.append(walk_s)
-        all_bike.append(bike_s)
-        all_transit.append(transit_s)
+        cp_df = cp_df.set_index("from_id")
+        all_walk.append(cp_df["walk_min"])
+        all_bike.append(cp_df["bike_min"])
+        all_transit.append(cp_df["transit_min"])
+        all_walk_dest.append(cp_df["walk_dest_id"])
+        all_bike_dest.append(cp_df["bike_dest_id"])
+        all_transit_dest.append(cp_df["transit_dest_id"])
 
     # ── Fusion ─────────────────────────────────────────────────────────────────
     log.info("Fusion des résultats …")
@@ -269,7 +315,10 @@ def main() -> None:
     result["walk_min"]    = pd.concat(all_walk)
     result["bike_min"]    = pd.concat(all_bike)
     result["transit_min"] = pd.concat(all_transit)
-    result = result.join(crow_flies)
+    result["nearest_point_id_walk"]    = pd.concat(all_walk_dest)
+    result["nearest_point_id_bike"]    = pd.concat(all_bike_dest)
+    result["nearest_point_id_transit"] = pd.concat(all_transit_dest)
+    result = result.join(crow_flies_dist)
     result = result.reset_index()
 
     # ── Statistiques ───────────────────────────────────────────────────────────

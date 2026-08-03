@@ -24,7 +24,9 @@ Une `FeatureCollection` de polygones, un par carreau INSEE Filosofi 200 m habit�
     "walk_min": 8.0,
     "bike_min": 3.0,
     "transit_min": 11.0,
-    "nearest_point_id": "vert_042",
+    "nearest_point_id_walk": "vert_042",
+    "nearest_point_id_bike": "vert_042",
+    "nearest_point_id_transit": "clim_007",
     "nearest_point_dist_m": 640,
 
     "vulnerabilite": 0.41,
@@ -42,9 +44,9 @@ Une `FeatureCollection` de polygones, un par carreau INSEE Filosofi 200 m habit�
 | `exposition` | float 0–1 | Rang ICU normalisé sur [0, 1] (rang / 3) — indice ordinal dérivé, **pas une température** |
 | `exposition_brute` | int 0–3 | Rang ordinal ICU agrégé sur le carreau (voir §4 pour le mapping catégorie → rang). Indice ordinal dérivé d'intervalles catégoriels, **pas une mesure directe en °C**. Gardé pour tooltip et débogage. |
 | `icu_date` | string ISO 8601 | Horodatage du scénario ICU utilisé (permet plus tard de gérer plusieurs dates) |
-| `walk_min` / `bike_min` / `transit_min` | float (minutes) | Temps de trajet réel (r5py) vers le point frais le plus proche, par mode |
-| `nearest_point_id` | string | Référence vers `points_frais.geojson` |
-| `nearest_point_dist_m` | float | Distance à vol d'oiseau vers ce point, en mètres |
+| `walk_min` / `bike_min` / `transit_min` | float (minutes) | Temps de trajet réel (r5py), minimum sur l'ensemble des points frais, par mode |
+| `nearest_point_id_walk` / `nearest_point_id_bike` / `nearest_point_id_transit` | string | Référence vers `points_frais.geojson` — le point frais qui **réalise effectivement** `walk_min`/`bike_min`/`transit_min` (argmin sur la matrice de trajet du mode), **pas** le point le plus proche à vol d'oiseau. Peut différer d'un mode à l'autre (le réseau de bus ne suit pas la proximité géométrique) — d'où 3 champs distincts plutôt qu'un seul. `null` si le mode n'atteint aucun point frais. |
+| `nearest_point_dist_m` | float | Distance à vol d'oiseau au point frais géométriquement le plus proche — **indépendant du mode et des champs `nearest_point_id_*`** ci-dessus (peut désigner un point différent). Information complémentaire seulement : ne pas l'utiliser pour retrouver "le" point affiché à l'écran, ni pour tracer un itinéraire — voir §6. |
 | `vulnerabilite` | float 0–1 | Score composite — moyenne pondérée à parts égales (1/3 chacun) de `pct_65plus`, `pct_pauvre` et `pct_bati_av70`, chaque composante normalisée min-max sur l'ensemble des carreaux |
 | `pct_65plus` | float (%) | Part de la population âgée de 65 ans et plus (`ind_65_79 + ind_80p`) / `ind` |
 | `pct_pauvre` | float (%) | Part des ménages sous le seuil de pauvreté `men_pauv` / `men` |
@@ -180,7 +182,16 @@ l'emplacement retenu.
 ## 6. Points de vigilance
 
 - Un carreau peut ne pas avoir de point frais à moins de X km (zone rurale en périphérie de la
-  métropole) : prévoir un cas `nearest_point_id: null` et des temps de trajet `null` plutôt qu'une
-  valeur arbitraire.
+  métropole) : prévoir un cas `nearest_point_id_<mode>: null` et des temps de trajet `null` plutôt
+  qu'une valeur arbitraire.
 - `icu_date` doit être un vrai paramètre, pas une constante codée en dur, même s'il n'y a qu'une
   seule valeur possible aujourd'hui (cf. limites documentées dans `etape2_specs_techniques.md`).
+- **`nearest_point_id_walk` / `_bike` / `_transit` vs `nearest_point_dist_m`** : ces champs ne
+  décrivent pas le même point. Les trois premiers sont l'argmin de la matrice de trajet r5py pour
+  leur mode (le point réellement le plus rapide à atteindre) ; `nearest_point_dist_m` est calculé
+  indépendamment, par simple distance euclidienne au point frais le plus proche, quel que soit le
+  mode. Pour un même carreau, ces points peuvent différer (particulièrement en TC, où le réseau de
+  bus ne suit pas la proximité géométrique). Côté application, utiliser systématiquement le champ
+  `nearest_point_id_<mode>` correspondant au mode affiché pour retrouver "le" point frais du panneau
+  de détail et du tracé — ne jamais utiliser `nearest_point_dist_m` comme s'il s'agissait de la
+  distance à ce point-là : ce n'est qu'une information complémentaire, affichée séparément.

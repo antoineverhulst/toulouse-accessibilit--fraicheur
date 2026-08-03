@@ -258,7 +258,11 @@ def main() -> None:
 
     # ── Jointure temps de trajet ──────────────────────────────────────────────
     log.info("Jointure avec les temps de trajet (travel_times.parquet) …")
-    travel_cols = ["walk_min", "bike_min", "transit_min", "nearest_point_id", "nearest_point_dist_m"]
+    travel_cols = [
+        "walk_min", "bike_min", "transit_min",
+        "nearest_point_id_walk", "nearest_point_id_bike", "nearest_point_id_transit",
+        "nearest_point_dist_m",
+    ]
     available_travel_cols = [c for c in travel_cols if c in travel.columns]
     missing_travel = [c for c in travel_cols if c not in travel.columns]
     if missing_travel:
@@ -276,9 +280,10 @@ def main() -> None:
         n_valid = int(carreaux[col].notna().sum())
         log.info("  %-14s : %d/%d carreaux atteints", col, n_valid, n_total)
 
-    n_no_nearest = int(carreaux["nearest_point_id"].isna().sum())
-    if n_no_nearest > 0:
-        log.info("  %d carreau(x) sans point frais à vol d'oiseau.", n_no_nearest)
+    for mode_col in ["nearest_point_id_walk", "nearest_point_id_bike", "nearest_point_id_transit"]:
+        n_no_nearest = int(carreaux[mode_col].isna().sum())
+        if n_no_nearest > 0:
+            log.info("  %d carreau(x) sans %s (mode inatteignable).", n_no_nearest, mode_col)
 
     # ── Sauvegarde ────────────────────────────────────────────────────────────
     log.info("Sauvegarde → %s", OUTPUT_FILE)

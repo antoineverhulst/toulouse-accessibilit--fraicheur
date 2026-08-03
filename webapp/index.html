@@ -280,6 +280,8 @@
           <button class="nearest-btn" id="d-nearest-btn">Centrer</button>
         </div>
 
+        <div class="detail-row"><span class="lbl">Point frais le plus proche (vol d'oiseau)</span><span class="val" id="d-nearest-dist">—</span></div>
+
         <div class="detail-row"><span class="lbl">Exposition ICU</span><span class="val" id="d-exp-val">—</span></div>
         <div class="bar-track"><div class="bar-fill" id="d-exp-bar" style="background:var(--hot);width:0%;"></div></div>
 
@@ -566,6 +568,16 @@ const typeColor = {vert:'#4FA87E', piscine:'#3E93B8', lac:'#1F5C73', climatise:'
 const typeLabel = {vert:'Espace vert', piscine:'Piscine', lac:'Lac', climatise:'Lieu climatisé (ERP)'};
 const ptLayers = {vert:L.layerGroup(), piscine:L.layerGroup(), lac:L.layerGroup(), climatise:L.layerGroup()};
 
+// Le point frais "le plus proche" dépend du mode : c'est l'argmin de la matrice de
+// trajet r5py pour CE mode (walk_min/bike_min/transit_min), pas le point le plus
+// proche à vol d'oiseau — ces deux notions peuvent désigner des points différents,
+// surtout en TC. D'où un champ par mode plutôt qu'un nearest_point_id unique.
+// nearest_point_dist_m (cf. plus bas) reste une info à part, indépendante du mode.
+const NEAREST_POINT_FIELD = {marche:'nearest_point_id_walk', velo:'nearest_point_id_bike', tc:'nearest_point_id_transit'};
+function nearestPointIdFor(props, mode){
+  return props[NEAREST_POINT_FIELD[mode]];
+}
+
 // En vue d'ensemble de la métropole, 478 points illisibles individuellement ne
 // font qu'encombrer la carte — on ne les affiche qu'à partir d'un zoom "quartier".
 const MIN_POINTS_ZOOM = 13;
@@ -621,7 +633,7 @@ const highlightLayer = L.layerGroup().addTo(map);
 
 function refreshHighlight(props){
   highlightLayer.clearLayers();
-  const pt = pointsById.get(props.nearest_point_id);
+  const pt = pointsById.get(nearestPointIdFor(props, state.mode));
   if (!pt) return;
   const [plon, plat] = pt.geometry.coordinates;
   const [clon, clat] = turfCentroidApprox(selectedFeature.geometry);
@@ -664,18 +676,17 @@ function selectCell(feature, layer){
   document.getElementById('d-title').textContent = props.cell_id;
   document.getElementById('d-sub').textContent = `ICU du ${new Date(props.icu_date).toLocaleString('fr-FR', {day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit'})}`;
 
-  const pt = pointsById.get(props.nearest_point_id);
+  const pt = pointsById.get(nearestPointIdFor(props, state.mode));
   const nearestBox = document.getElementById('d-nearest-box');
   if (pt){
     nearestBox.style.display = 'flex';
     document.getElementById('d-nearest-swatch').style.background = typeColor[pt.properties.type];
     document.getElementById('d-nearest-name').textContent = pt.properties.name;
-    const distM = Math.round(props.nearest_point_dist_m);
     const t = accessMinutesFor(props, state.mode);
     const modeLbl = {marche:'marche', velo:'vélo', tc:'TC'}[state.mode];
     const pmr = pt.properties.pmr_accessible===true ? ' · PMR ✓' : pt.properties.pmr_accessible===false ? ' · PMR non accessible' : '';
     const tTxt = fmtMin(t) ? `~${fmtMin(t)} en ${modeLbl}` : `non atteint en ${modeLbl}`;
-    document.getElementById('d-nearest-meta').textContent = `${typeLabel[pt.properties.type]} · ${distM} m à vol d'oiseau · ${tTxt}${pmr}`;
+    document.getElementById('d-nearest-meta').textContent = `${typeLabel[pt.properties.type]} · ${tTxt}${pmr}`;
     document.getElementById('d-nearest-btn').onclick = ()=>{
       map.flyTo([pt.geometry.coordinates[1], pt.geometry.coordinates[0]], 16, {duration:0.6});
       L.popup({closeButton:true}).setLatLng([pt.geometry.coordinates[1], pt.geometry.coordinates[0]])
@@ -684,6 +695,17 @@ function selectCell(feature, layer){
     };
   } else {
     nearestBox.style.display = 'none';
+  }
+
+  // Distance à vol d'oiseau au point frais géométriquement le plus proche — info
+  // indépendante du mode, décorrélée à dessein du point nommé ci-dessus (qui peut
+  // être un point différent). Voir docs/schema_geojson.md §6.
+  const dNearestDist = document.getElementById('d-nearest-dist');
+  if (props.nearest_point_dist_m===null||props.nearest_point_dist_m===undefined){
+    dNearestDist.textContent = '—'; dNearestDist.classList.add('nodata');
+  } else {
+    dNearestDist.classList.remove('nodata');
+    dNearestDist.textContent = `${Math.round(props.nearest_point_dist_m)} m`;
   }
 
   const expVal = document.getElementById('d-exp-val');
